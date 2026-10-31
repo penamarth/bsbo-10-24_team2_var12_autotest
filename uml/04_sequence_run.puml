@@ -1,0 +1,50 @@
+@startuml
+skinparam backgroundColor white
+skinparam shadowing false
+skinparam defaultFontName Arial
+skinparam defaultFontSize 16
+skinparam ArrowColor #333333
+skinparam classAttributeIconSize 0
+skinparam roundcorner 0
+skinparam dpi 180
+skinparam packageStyle rectangle
+skinparam classBackgroundColor #FFFFFF
+skinparam classBorderColor #333333
+skinparam packageBackgroundColor #F4F6F8
+skinparam packageBorderColor #777777
+skinparam stereotypeCBackgroundColor #FFFFFF
+hide empty members
+
+skinparam sequenceMessageAlign center
+skinparam sequenceArrowThickness 1
+skinparam sequenceParticipantBackgroundColor #F4F6F8
+skinparam sequenceParticipantBorderColor #333333
+skinparam sequenceLifeLineBorderColor #777777
+hide footbox
+autonumber
+
+actor "Тестировщик или CI" as U
+boundary ":TestController" as UI
+control ":RunService" as S
+database ":RunRepository" as DB
+participant ":RunDispatcher" as Q
+U -> UI : start(suiteId, envId)
+UI -> S : start(suiteId, envId)
+S -> S : validate()
+alt набор и параметры корректны
+  S -> DB : create(suiteId, envId)
+  DB --> S : runId, QUEUED
+  S -> Q : enqueue(runId)
+  Q --> S : задание сохранено в очереди
+  S --> UI : runId
+  UI --> U : запуск принят, runId
+else ошибка конфигурации
+  S --> UI : ошибка валидации
+  UI --> U : причина отказа
+end
+note over S, Q
+Выполнение продолжается в фоне.
+Ошибка постановки в очередь переводит
+созданный запуск в ERROR.
+end note
+@enduml

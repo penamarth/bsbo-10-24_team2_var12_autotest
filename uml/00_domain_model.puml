@@ -1,0 +1,59 @@
+@startuml
+skinparam backgroundColor white
+skinparam defaultFontName Arial
+skinparam defaultFontSize 16
+skinparam shadowing false
+skinparam classAttributeIconSize 0
+skinparam classBackgroundColor white
+hide empty members
+entity "Проект" as Project {
+  идентификатор
+  наименование
+}
+entity "Набор тестов" as Suite {
+  идентификатор
+  версия
+}
+entity "Тест" as Test {
+  идентификатор
+  наименование
+  ограничение времени
+}
+entity "Запуск" as Run {
+  идентификатор
+  статус
+  версия набора
+  снимок окружения
+  время начала и окончания
+}
+entity "Результат теста" as Result {
+  статус
+  длительность
+  имя теста на момент запуска
+}
+entity "Запись журнала" as Log {
+  время
+  уровень
+  сообщение
+}
+entity "Окружение" as Env {
+  идентификатор
+  наименование
+  параметры
+}
+entity "Отчёт" as Report {
+  дата создания
+  формат
+  число PASSED FAILED ERROR
+  число невыполненных тестов
+}
+Project "1" -- "0..*" Suite : объединяет
+Project "1" -- "0..*" Test : каталог
+Suite "0..*" o-- "1..*" Test : включает
+Run "0..*" --> "1" Suite : проверяет версию
+Run "0..*" --> "1" Env : использует снимок
+Run "1" *-- "0..*" Result : содержит
+Result "0..*" --> "1" Test : относится к
+Result "1" *-- "0..*" Log : содержит
+Report "0..*" --> "1" Run : обобщает
+@enduml
