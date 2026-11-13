@@ -1,51 +1,16 @@
 @startuml
-skinparam backgroundColor white
-skinparam shadowing false
-skinparam defaultFontName Arial
-skinparam defaultFontSize 16
-skinparam ArrowColor #333333
-skinparam classAttributeIconSize 0
-skinparam roundcorner 0
-skinparam dpi 180
-skinparam packageStyle rectangle
-skinparam classBackgroundColor #FFFFFF
-skinparam classBorderColor #333333
-skinparam packageBackgroundColor #F4F6F8
-skinparam packageBorderColor #777777
-skinparam stereotypeCBackgroundColor #FFFFFF
-hide empty members
-
 left to right direction
-skinparam nodesep 28
-skinparam ranksep 40
-skinparam usecaseBackgroundColor #FFFFFF
-skinparam usecaseBorderColor #333333
-actor "Тестировщик" as QA
-actor "CI система" as CI
-actor "Администратор" as ADM
+skinparam backgroundColor white
+skinparam defaultFontName DejaVu Sans
+skinparam defaultFontSize 17
+skinparam shadowing false
+actor "Тестировщик" as User
 rectangle "Система автоматического тестирования" {
-  usecase "UC4 Управлять\nнаборами тестов" as Manage
-  usecase "UC1 Запустить\nтесты" as Start
-  usecase "Проверить\nконфигурацию" as Validate
-  usecase "Выполнить\nтесты" as Execute
-  usecase "Сохранить\nрезультаты" as Save
-  usecase "UC2 Отслеживать\nрезультаты" as Watch
-  usecase "Просмотреть\nжурнал ошибки" as Logs
-  usecase "UC3 Сформировать\nотчёт" as Report
-  usecase "Выгрузить отчёт\nв файл" as Export
-  usecase "UC5 Настроить\nокружение" as Config
+  usecase "UC1\nЗапустить набор тестов" as Run
+  usecase "UC2\nПосмотреть результаты" as Results
+  usecase "UC3\nПолучить сводку" as Summary
 }
-QA -- Manage
-QA -- Start
-QA -- Watch
-QA -- Report
-CI -- Start
-ADM -- Config
-Start ..> Validate : <<include>>
-Start ..> Execute : <<include>>
-Execute ..> Save : <<include>>
-Logs ..[norank]> Watch : <<extend>>\n[есть сбой теста]
-Export ..[norank]> Report : <<extend>>\n[запрошен файл]
-Watch -[hidden]-> Logs
-Report -[hidden]-> Export
+User -- Run
+User -- Results
+User -- Summary
 @enduml

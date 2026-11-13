@@ -1,0 +1,49 @@
+@startuml
+skinparam backgroundColor white
+skinparam defaultFontName DejaVu Sans
+skinparam defaultFontSize 16
+skinparam shadowing false
+skinparam classAttributeIconSize 0
+skinparam classBackgroundColor white
+hide empty members
+abstract class TestCase <<Strategy>> {
+  + name: str
+  {abstract} + execute(): None
+}
+class FunctionTest {
+  + check: Callable
+  + execute(): None
+}
+class ValueTest {
+  + calculate: Callable
+  + expected: object
+  + execute(): None
+}
+class TestSuite {
+  + name: str
+  + tests: list[TestCase]
+  + add_test(test): None
+  + validate(): None
+}
+class TestRunner {
+  + results: list[TestResult]
+  + run(suite): list[TestResult]
+  + get_results(): list[TestResult]
+  + summary(): str
+}
+class TestResult {
+  + test_name: str
+  + status: str
+  + details: str
+}
+TestCase <|-- FunctionTest
+TestCase <|-- ValueTest
+TestSuite "0..*" o-- "0..*" TestCase : объединяет
+TestRunner ..> TestSuite : запускает
+TestRunner ..> TestCase : вызывает execute
+TestRunner "1" *-- "0..*" TestResult : сохраняет результаты
+note bottom of TestSuite
+Созданный набор может быть пустым.
+validate запрещает запуск пустого набора.
+end note
+@enduml
