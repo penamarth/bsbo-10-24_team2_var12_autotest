@@ -1,3 +1,4 @@
+"""Учебная система автоматического тестирования. Python 3.10+, без библиотек."""
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import Callable
@@ -111,11 +112,20 @@ def broken_function() -> None:
     raise RuntimeError("Пример технической ошибки")
 
 
+def check_palindrome() -> None:
+    phrase = "А роза упала на лапу Азора"
+    letters = phrase.lower().replace(" ", "")
+    assert letters == letters[::-1], "Фраза должна читаться одинаково в обе стороны"
+
+
 def main() -> None:
-    suite = TestSuite("Проверка арифметики")
+    suite = TestSuite("Учебные примеры")
     suite.add_test(FunctionTest("Сложение", check_addition))
     suite.add_test(ValueTest("Сравнение результата", lambda: 2 + 3, 6))
     suite.add_test(FunctionTest("Обработка исключения", broken_function))
+    suite.add_test(FunctionTest("Фраза-палиндром", check_palindrome))
+    numbers = [4, 9, 2, 9, 7]
+    suite.add_test(ValueTest("Второй максимум", lambda: sorted(set(numbers))[-2], 7))
 
     runner = TestRunner()
     runner.run(suite)
