@@ -1,0 +1,35 @@
+@startuml
+hide footbox
+skinparam backgroundColor #FFFFFF
+skinparam shadowing false
+skinparam defaultFontName DejaVu Sans
+skinparam sequenceParticipantBackgroundColor #E5F0EF
+actor Преподаватель as T
+participant "Редактор Flask" as UI
+participant "quizzes.py" as Q
+database SQLite as DB
+
+T -> UI : Создать черновик по названию
+UI -> Q : index() · POST /quizzes/
+Q -> DB : INSERT quizzes (draft)
+loop Для каждого вопроса
+  T -> UI : Ввести условие, тип, балл и варианты
+  UI -> Q : save_question(quiz_id, data)
+  Q -> DB : Проверить блокировку теста
+  alt У закрытого вопроса пустой ключ
+    Q --> UI : Ошибка проверки
+    UI --> T : Показать заполненную форму с ошибкой
+  else Вопрос корректен
+    Q -> DB : Проверить позицию, сохранить вопрос и варианты
+    Q --> UI : Открыть редактор
+  end
+end
+T -> UI : Открыть предпросмотр
+UI -> Q : student_questions(quiz_id)
+Q -> DB : Прочитать вопросы и варианты
+Q --> UI : Вопросы без ключа
+T -> UI : Отметить контрольную готовой
+UI -> Q : mark_ready(quiz_id)
+Q -> DB : Проверить состав и установить ready
+UI --> T : Готова к назначению
+@enduml

@@ -1,0 +1,37 @@
+@startuml
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName DejaVu Sans
+skinparam defaultFontSize 16
+skinparam shadowing false
+skinparam ArrowColor #365C6A
+skinparam roundCorner 5
+skinparam sequence {
+  ParticipantBackgroundColor #E5F0EF
+  ParticipantBorderColor #36636B
+  ActorBackgroundColor #E5F0EF
+  LifeLineBorderColor #70878D
+  GroupBorderColor #597079
+  GroupHeaderFontColor #153C48
+}
+left to right direction
+hide empty members
+hide circle
+skinparam classBackgroundColor #EFF6F5
+skinparam classBorderColor #365C6A
+package "Содержание теста" {
+ class Quiz <<корень>>
+ class Question
+ class Choice
+ Quiz "1" *-- "0..*" Question
+ Question "1" *-- "0..*" Choice
+}
+package "Работа студента" {
+ class Attempt <<корень>>
+ class Answer
+ class Grade
+ Attempt "1" *-- "0..*" Answer
+ Attempt "1" *-- "0..*" Grade
+}
+Answer ..> Question : question_id
+Grade ..> Question : question_id
+@enduml

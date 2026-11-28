@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}Редактор теста{% endblock %}
+{% block content %}
+<a href="{{ url_for('.index') }}">← Мои тесты</a>
+<h1>{{ quiz.title }}</h1>
+<p>{{ 'Контрольная назначена. Содержание зафиксировано.' if quiz.locked else ('Готова к назначению' if quiz.status == 'ready' else 'Черновик') }}</p>
+{% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+<div class="actions">
+  {% if not quiz.locked %}<a class="button" href="{{ url_for('.question_form', quiz_id=quiz.id) }}">Добавить вопрос</a>{% endif %}
+  <a href="{{ url_for('.preview', quiz_id=quiz.id) }}">Предпросмотр</a>
+  {% if not quiz.locked and quiz.status == 'draft' %}<form method="post" action="{{ url_for('.ready', quiz_id=quiz.id) }}"><button class="secondary">Отметить готовой</button></form>{% endif %}
+</div>
+{% if questions %}
+<ul class="items">{% for q in questions %}<li>
+  <div><strong>{{ q.position }}. {{ q.text }}</strong><small>{{ kinds[q.kind] }} · Макс. балл {{ q.max_points }}</small></div>
+  {% if not quiz.locked %}<div class="actions">
+    <a href="{{ url_for('.question_form', quiz_id=quiz.id, question_id=q.id) }}">Изменить</a>
+    <form method="post" action="{{ url_for('.delete_question', quiz_id=quiz.id, question_id=q.id) }}"><button class="link">Удалить</button></form>
+  </div>{% endif %}
+</li>{% endfor %}</ul>
+{% else %}<p>Добавьте первый вопрос.</p>{% endif %}
+{% endblock %}
