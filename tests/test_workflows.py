@@ -74,6 +74,65 @@ def test_create_and_validate_through_forms(app):
     assert "Проверка" in client.get(suite_url).get_data(as_text=True)
 
 
+def test_remove_test_preserves_queued_run_and_disables_empty_schedule(app):
+    services = app.extensions["testing_system"]
+    suite_id = services.catalog.create_suite("Набор")
+    other_id = services.catalog.create_suite("Другой набор")
+    node_id = "demo/demo_cases.py::test_passes"
+    case_id = services.catalog.add_test(suite_id, "Проверка", node_id, 10)
+    run_id = services.runs.enqueue(suite_id)
+    services.scheduler.configure(suite_id, 10, True, now=100)
+    client = app.test_client()
+    form = {"csrf": csrf_from(client)}
+    suite_url = f"/suites/{suite_id}"
+    url = f"{suite_url}/tests/{case_id}/delete"
+
+    assert url in client.get(suite_url).get_data(as_text=True)
+    assert client.post(url).status_code == 400
+    assert client.post(f"/suites/{other_id}/tests/{case_id}/delete", data=form).status_code == 404
+    response = client.post(url, data=form)
+    assert response.status_code == 303
+    assert response.headers["Location"] == suite_url
+    assert client.post(url, data=form).status_code == 404
+    assert not services.catalog.get_suite(suite_id).tests
+    assert not services.scheduler.get_schedule(suite_id).enabled
+    assert services.scheduler.tick(now=110) == 0
+    assert client.post(suite_url + "/runs", data=form).status_code == 409
+
+    assert services.runner.run_next()
+    saved, = services.reports.generate(run_id).run.tests
+    assert saved.case_id == case_id
+    assert saved.result.status == ResultStatus.PASSED
+
+
+def test_order_demo_seeds_once_and_passes(app):
+    services = app.extensions["testing_system"]
+    suite_id = services.catalog.seed_order_checks()
+    assert services.catalog.seed_order_checks() == suite_id
+    run_id = services.runs.enqueue(suite_id)
+
+    assert services.runner.run_next()
+    run = services.runs.get_run(run_id)
+    assert run.status == RunStatus.FINISHED
+    assert [test.name for test in run.tests] == [
+        "Защита от дублей заказа", "Заказ ниже порога скидки",
+    ]
+    assert [test.result.status for test in run.tests] == [ResultStatus.PASSED, ResultStatus.PASSED]
+
+
+def test_removing_one_test_keeps_schedule_for_remaining_test(app):
+    services = app.extensions["testing_system"]
+    suite_id = services.catalog.seed_order_checks()
+    first, second = services.catalog.get_suite(suite_id).tests
+    services.scheduler.configure(suite_id, 10, True, now=100)
+    services.catalog.remove_test(suite_id, first.id)
+
+    assert services.scheduler.tick(now=110) == 1
+    queued, = services.runs.history(suite_id)
+    remaining, = services.runs.get_run(queued.id).tests
+    assert remaining.case_id == second.id
+
+
 def test_concurrent_scheduler_and_persistence(app):
     services = app.extensions["testing_system"]
     suite_id = services.catalog.seed_demo()

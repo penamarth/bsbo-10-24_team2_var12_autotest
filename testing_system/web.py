@@ -105,6 +105,11 @@ def create_app(database_path: Path, project_root: Path, *, executor=None):
         )
         return redirect(url_for("suite_detail", suite_id=suite_id), code=303)
 
+    @app.post("/suites/<suite_id>/tests/<case_id>/delete")
+    def remove_test(suite_id, case_id):
+        catalog.remove_test(suite_id, case_id)
+        return redirect(url_for("suite_detail", suite_id=suite_id), code=303)
+
     @app.post("/suites/<suite_id>/schedule")
     def configure_schedule(suite_id):
         scheduler.configure(suite_id, request.form.get("interval", ""), "enabled" in request.form)

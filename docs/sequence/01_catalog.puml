@@ -1,5 +1,5 @@
 @startuml
-title UC-01. Создание набора и добавление теста
+title UC-01. Управление составом набора
 actor "Тестировщик" as User
 boundary "Веб-интерфейс" as Web
 control TestCatalog as Catalog
@@ -26,4 +26,26 @@ else Путь, тайм-аут или дубликат теста
   Catalog --> Web : Ошибка с описанием
   Web --> User : Сообщение о причине
 end
+== Удаление теста ==
+User -> Web : Нажать «Удалить» в строке теста
+Web -> Catalog : remove_test(suite_id, case_id)
+group Транзакция записи
+  Catalog -> Repo : remove(connection, suite_id, case_id)
+  Repo -> DB : Удалить тест по идентификаторам набора и теста
+  alt Набор и тест найдены
+    opt Удалён последний тест
+      Repo -> DB : Отключить расписание набора
+    end
+    Repo --> Catalog : Удаление выполнено
+    Catalog --> Web : Состав сохранён
+    Web --> User : Обновлённая карточка набора
+  else Набор или тест не найден
+    Repo --> Catalog : NotFound
+    Catalog --> Web : NotFound
+    Web --> User : Сообщение об ошибке (404)
+  end
+end
+note over Catalog, DB
+  Состав уже созданных прогонов и их результаты сохраняются.
+end note
 @enduml

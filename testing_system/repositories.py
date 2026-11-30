@@ -32,6 +32,19 @@ class SqliteSuiteRepository:
             raise Conflict("Этот тест уже добавлен в набор.") from error
         return case_id
 
+    def remove(self, connection, suite_id, case_id):
+        self.require(connection, suite_id)
+        deleted = connection.execute(
+            "DELETE FROM cases WHERE suite_id = ? AND id = ?", (suite_id, case_id),
+        )
+        if deleted.rowcount == 0:
+            raise NotFound("Тест не найден в этом наборе.")
+        connection.execute(
+            """UPDATE schedules SET enabled = 0 WHERE suite_id = ?
+               AND NOT EXISTS (SELECT 1 FROM cases WHERE suite_id = ?)""",
+            (suite_id, suite_id),
+        )
+
     def require(self, connection, suite_id):
         row = connection.execute("SELECT * FROM suites WHERE id = ?", (suite_id,)).fetchone()
         if row is None:

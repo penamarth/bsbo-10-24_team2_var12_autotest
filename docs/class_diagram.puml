@@ -17,11 +17,13 @@ package "Каталог" {
   class TestCatalog {
     +create_suite(name)
     +add_test(suite_id, name, node_id, timeout)
+    +remove_test(suite_id, case_id)
     +get_suite(suite_id)
   }
   class SqliteSuiteRepository {
     +create(connection, name)
     +add(connection, suite_id, name, node_id, timeout)
+    +remove(connection, suite_id, case_id)
     +find(connection, suite_id)
   }
   class TestSuite {

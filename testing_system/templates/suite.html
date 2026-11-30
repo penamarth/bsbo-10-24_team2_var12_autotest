@@ -16,10 +16,15 @@
       {% if suite.tests %}
       <div class="table-scroll">
         <table>
-          <thead><tr><th scope="col">Тест</th><th scope="col">Тайм-аут</th></tr></thead>
+          <thead><tr><th scope="col">Тест</th><th scope="col">Тайм-аут</th><th scope="col">Действия</th></tr></thead>
           <tbody>
           {% for test in suite.tests %}
-          <tr><td><strong>{{ test.name }}</strong><code class="secondary-line">{{ test.node_id }}</code></td><td>{{ test.timeout }} с</td></tr>
+          <tr><td><strong>{{ test.name }}</strong><code class="secondary-line">{{ test.node_id }}</code></td><td>{{ test.timeout }} с</td><td>
+            <form action="{{ url_for('remove_test', suite_id=suite.id, case_id=test.id) }}" method="post">
+              <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+              <button class="secondary" type="submit" aria-label="Удалить тест «{{ test.name }}»">Удалить</button>
+            </form>
+          </td></tr>
           {% endfor %}
           </tbody>
         </table>

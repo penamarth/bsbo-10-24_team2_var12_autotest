@@ -44,6 +44,10 @@ class TestCatalog:
         with self.database.transaction(write=True) as connection:
             return self.repository.add(connection, suite_id, name, node_id, timeout)
 
+    def remove_test(self, suite_id, case_id):
+        with self.database.transaction(write=True) as connection:
+            self.repository.remove(connection, suite_id, case_id)
+
     def validate_node_id(self, raw):
         node_id = raw.strip()
         filename, separator, selector = node_id.partition("::")
@@ -71,12 +75,22 @@ class TestCatalog:
             ("Падение проверки", "demo/demo_cases.py::test_fails", 10),
             ("Тайм-аут", "demo/demo_cases.py::test_times_out", 2),
         )
+        return self._seed_demo_suite("Демонстрационный набор", specs)
+
+    def seed_order_checks(self):
+        specs = (
+            ("Защита от дублей заказа", "demo/demo_cases.py::test_order_rejects_duplicate_id", 10),
+            ("Заказ ниже порога скидки", "demo/demo_cases.py::test_order_below_discount_threshold", 10),
+        )
+        return self._seed_demo_suite("Проверки оформления заказа", specs)
+
+    def _seed_demo_suite(self, suite_name, specs):
         validated = [(name, self.validate_node_id(node_id), timeout) for name, node_id, timeout in specs]
         with self.database.transaction(write=True) as connection:
-            existing = connection.execute("SELECT id FROM suites WHERE name = ?", ("Демонстрационный набор",)).fetchone()
+            existing = connection.execute("SELECT id FROM suites WHERE name = ?", (suite_name,)).fetchone()
             if existing is not None:
                 return existing["id"]
-            suite_id = self.repository.create(connection, "Демонстрационный набор")
+            suite_id = self.repository.create(connection, suite_name)
             for name, node_id, timeout in validated:
                 self.repository.add(connection, suite_id, name, node_id, timeout)
             return suite_id
