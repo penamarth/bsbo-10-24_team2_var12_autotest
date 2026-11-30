@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}Действие не выполнено · Автотесты{% endblock %}
+{% block content %}
+<section class="panel padded">
+  <h1>Действие не выполнено</h1>
+  <p>{{ message }}</p>
+  <a href="{{ url_for('index') }}">К списку наборов</a>
+</section>
+{% endblock %}

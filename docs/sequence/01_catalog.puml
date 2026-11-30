@@ -1,0 +1,29 @@
+@startuml
+title UC-01. Создание набора и добавление теста
+actor "Тестировщик" as User
+boundary "Веб-интерфейс" as Web
+control TestCatalog as Catalog
+participant SqliteSuiteRepository as Repo
+database SQLite as DB
+
+User -> Web : Ввести название и создать набор
+Web -> Catalog : create_suite(name)
+Catalog -> Repo : create(connection, name)
+Repo -> DB : INSERT suites
+DB --> Repo : идентификатор сохранён
+Repo --> Catalog : suite_id
+Catalog --> Web : suite_id
+Web --> User : Карточка набора
+User -> Web : Ввести имя, идентификатор pytest и тайм-аут
+Web -> Catalog : add_test(suite_id, name, node_id, timeout)
+Catalog -> Catalog : Проверить входные поля и путь
+alt Данные корректны
+  Catalog -> Repo : add(connection, ...)
+  Repo -> DB : Проверить набор и записать тест
+  Repo --> Catalog : case_id
+  Web --> User : Обновлённая карточка
+else Путь, тайм-аут или дубликат теста
+  Catalog --> Web : Ошибка с описанием
+  Web --> User : Сообщение о причине
+end
+@enduml

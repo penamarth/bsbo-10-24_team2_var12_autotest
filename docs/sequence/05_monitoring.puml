@@ -1,0 +1,28 @@
+@startuml
+title UC-06. Просмотр истории и хода выполнения
+actor "Тестировщик" as User
+boundary "Веб-интерфейс" as Web
+control RunService as Service
+participant SqliteRunRepository as Runs
+database SQLite as DB
+
+User -> Web : Открыть «История»
+Web -> Service : history(limit, offset)
+Service -> Runs : history(connection, ...)
+Runs -> DB : Сводки прогонов от новых к старым
+Web --> User : Страница истории
+User -> Web : Выбрать прогон
+Web -> Service : get_run(run_id)
+Service -> Runs : find(connection, run_id)
+Runs -> DB : Прогон, тесты и записанные результаты
+Web --> User : Карточка и прогресс
+loop Пока карточка показывает активный прогон
+  Web -> Service : get_run(run_id) для GET /progress
+  Service -> Runs : find(connection, run_id)
+  Runs -> DB : Прочитать статус и результаты
+  Service --> Web : статус, выполнено, всего
+  opt Статус или счётчик изменился
+    Web --> User : Обновлённая карточка
+  end
+end
+@enduml

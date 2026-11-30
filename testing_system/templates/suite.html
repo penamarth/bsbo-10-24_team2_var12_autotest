@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% block title %}{{ suite.name }} · Автотесты{% endblock %}
+{% block content %}
+<a class="breadcrumb" href="{{ url_for('index') }}">← Все наборы</a>
+<header class="page-heading heading-with-action">
+  <div><h1>{{ suite.name }}</h1><p>Тестов в наборе: {{ suite.tests|length }}</p></div>
+  <form action="{{ url_for('start_run', suite_id=suite.id) }}" method="post">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <button type="submit" {% if not suite.tests %}disabled{% endif %}>Запустить набор</button>
+  </form>
+</header>
+<div class="split">
+  <section>
+    <h2 class="outside-title">Тесты</h2>
+    <div class="panel">
+      {% if suite.tests %}
+      <div class="table-scroll">
+        <table>
+          <thead><tr><th scope="col">Тест</th><th scope="col">Тайм-аут</th></tr></thead>
+          <tbody>
+          {% for test in suite.tests %}
+          <tr><td><strong>{{ test.name }}</strong><code class="secondary-line">{{ test.node_id }}</code></td><td>{{ test.timeout }} с</td></tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}<p class="empty">Добавьте тест, чтобы запустить набор.</p>{% endif %}
+    </div>
+    <section class="panel padded section">
+      <h2>Добавить тест</h2>
+      <form action="{{ url_for('add_test', suite_id=suite.id) }}" method="post">
+        <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+        <label for="test-name">Имя теста</label>
+        <input id="test-name" name="name" maxlength="120" required>
+        <label for="node-id">Идентификатор pytest</label>
+        <input id="node-id" name="node_id" placeholder="tests/test_example.py::test_sum" maxlength="500" required>
+        <label for="timeout">Тайм-аут, секунды</label>
+        <input id="timeout" name="timeout" type="number" min="1" max="600" value="10" required>
+        <button type="submit">Добавить</button>
+      </form>
+    </section>
+  </section>
+  <section class="panel padded schedule">
+    <h2>Расписание</h2>
+    {% if schedule and schedule.enabled %}
+    <p class="muted">Следующий запуск <strong class="secondary-line">{{ schedule.next_run_at|moment }} UTC</strong></p>
+    {% else %}<p class="muted">Автоматический запуск выключен.</p>{% endif %}
+    <form action="{{ url_for('configure_schedule', suite_id=suite.id) }}" method="post">
+      <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+      <label for="interval">Интервал, секунды</label>
+      <input id="interval" name="interval" type="number" min="1" max="604800" value="{{ schedule.interval if schedule else 60 }}" required>
+      <label class="checkbox"><input type="checkbox" name="enabled" {% if schedule and schedule.enabled %}checked{% endif %}> Включить расписание</label>
+      <button class="secondary" type="submit">Сохранить</button>
+    </form>
+  </section>
+</div>
+<section class="section">
+  <h2 class="outside-title">Последние прогоны набора</h2>
+  <div class="panel">{% include "_runs.html" %}</div>
+</section>
+{% endblock %}

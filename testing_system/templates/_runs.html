@@ -1,0 +1,20 @@
+{% if runs %}
+<div class="table-scroll">
+  <table>
+    <thead><tr><th scope="col">Набор</th><th scope="col">Статус</th><th scope="col">Тесты</th><th scope="col">Запуск</th><th scope="col">Создан, UTC</th></tr></thead>
+    <tbody>
+    {% for run in runs %}
+      <tr>
+        <td><a href="{{ url_for('run_detail', run_id=run.id) }}">{{ run.suite_name }} <span class="mono ref">#{{ run.id[:8] }}</span></a></td>
+        <td><span class="status status-{{ run.status|lower }}">{{ run_labels[run.status] }}</span></td>
+        <td>{{ run.completed }} из {{ run.total }}</td>
+        <td>{{ 'По расписанию' if run.schedule_id else 'Вручную' }}</td>
+        <td class="timestamp">{{ run.created_at|moment }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% else %}
+<p class="empty">Прогонов пока нет.</p>
+{% endif %}

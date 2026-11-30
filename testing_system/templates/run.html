@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block title %}Прогон #{{ run.id[:8] }} · Автотесты{% endblock %}
+{% block content %}
+<a class="breadcrumb" href="{{ url_for('suite_detail', suite_id=run.suite_id) }}">← К набору</a>
+<header class="page-heading heading-with-action"
+  {% if not run.status.terminal %}data-progress-url="{{ url_for('run_progress', run_id=run.id) }}" data-status="{{ run.status }}" data-completed="{{ run.completed }}"{% endif %}>
+  <div><h1>{{ run.suite_name }}</h1><p>Прогон <span class="mono">#{{ run.id[:8] }}</span> · {{ 'По расписанию' if run.schedule_id else 'Ручной запуск' }}</p></div>
+  {% if report %}<a class="button" href="{{ url_for('download_report', run_id=run.id) }}">Скачать CSV</a>{% endif %}
+</header>
+<section class="panel padded run-state">
+  <div class="section-heading"><h2>Ход выполнения</h2><span class="status status-{{ run.status|lower }}">{{ run_labels[run.status] }}</span></div>
+  <label for="progress">Завершено {{ run.completed }} из {{ run.total }}</label>
+  <progress id="progress" value="{{ run.completed }}" max="{{ run.total }}"></progress>
+  <p class="muted">Начало {{ run.started_at|moment }}{% if run.finished_at is not none %} · Окончание {{ run.finished_at|moment }}{% endif %} · UTC</p>
+  {% if run.scheduled_for is not none %}<p class="muted">Запланировано на {{ run.scheduled_for|moment }} UTC</p>{% endif %}
+  {% if run.error_message %}<p class="error-detail">{{ run.error_message }}</p>{% endif %}
+</section>
+{% if report %}
+<section class="section" aria-labelledby="summary-title">
+  <h2 class="outside-title" id="summary-title">Сводка</h2>
+  <dl class="metrics">
+    {% for status, count in report.counts.items() %}
+    <div class="panel"><dt>{{ result_labels[status] }}</dt><dd>{{ count }}</dd></div>
+    {% endfor %}
+    <div class="panel"><dt>Не запущено</dt><dd>{{ report.not_run }}</dd></div>
+  </dl>
+</section>
+{% endif %}
+<section class="section">
+  <h2 class="outside-title">Результаты тестов</h2>
+  <div class="panel table-scroll">
+    <table>
+      <thead><tr><th scope="col">Тест</th><th scope="col">Результат</th><th scope="col">Время</th></tr></thead>
+      <tbody>
+      {% for test in run.tests %}
+      {% set result = test.result %}
+      {% set state = result.status if result else 'NOT_RUN' %}
+      <tr>
+        <td><strong>{{ test.name }}</strong><code class="secondary-line">{{ test.node_id }}</code>
+          {% if result and result.details %}<details><summary>Подробности</summary><pre>{{ result.details }}</pre></details>{% endif %}
+        </td>
+        <td><span class="status status-{{ state|lower }}">{{ 'Ожидает' if state == 'NOT_RUN' and not run.status.terminal else result_labels[state] }}</span></td>
+        <td class="timestamp">{{ (result.duration_ms ~ ' мс') if result else '—' }}</td>
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}
