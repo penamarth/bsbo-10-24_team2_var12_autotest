@@ -1,25 +1,14 @@
 import hmac
 import secrets
-from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
-from flask import Flask, Response, abort, redirect, render_template, request, session, url_for
+from flask import Flask, abort, redirect, render_template, request, session, url_for
 
 from .database import Database
 from .domain import Conflict, NotFound, ProjectError
-from .executor import PytestExecutor
-from .repositories import SqliteRunRepository, SqliteScheduleRepository, SqliteSuiteRepository
-from .services import CsvReportExporter, ReportService, RunService, Scheduler, TestCatalog, TestRunner
-
-
-RUN_LABELS = {
-    "QUEUED": "В очереди", "RUNNING": "Выполняется", "FINISHED": "Завершён", "ERROR": "Прерван",
-}
-RESULT_LABELS = {
-    "PASSED": "Пройден", "FAILED": "Проверка упала", "ERROR": "Ошибка",
-    "SKIPPED": "Пропущен", "NOT_RUN": "Не запущен",
-}
+from .repositories import SqliteSuiteRepository
+from .services import TestCatalog
 
 
 def create_app(database_path: Path, project_root: Path, *, executor=None):
@@ -29,12 +18,7 @@ def create_app(database_path: Path, project_root: Path, *, executor=None):
     database = Database(Path(database_path))
     database.initialize()
     suites = SqliteSuiteRepository()
-    runs = SqliteRunRepository()
     catalog = TestCatalog(database, suites, project_root)
-    run_service = RunService(database, suites, runs)
-    scheduler = Scheduler(database, SqliteScheduleRepository(), suites, run_service)
-    runner = TestRunner(database, runs, executor if executor is not None else PytestExecutor(project_root))
-    reports = ReportService(run_service, CsvReportExporter())
 
     app = Flask(__name__)
     app.config.update(
@@ -44,8 +28,7 @@ def create_app(database_path: Path, project_root: Path, *, executor=None):
         MAX_CONTENT_LENGTH=32768,
     )
     app.extensions["testing_system"] = SimpleNamespace(
-        database=database, catalog=catalog, runs=run_service, scheduler=scheduler,
-        runner=runner, reports=reports, run_repository=runs,
+        database=database, catalog=catalog,
     )
 
     @app.before_request
@@ -64,13 +47,7 @@ def create_app(database_path: Path, project_root: Path, *, executor=None):
                 session["csrf"] = secrets.token_hex(32)
             return session["csrf"]
 
-        return {"csrf_token": csrf_token, "run_labels": RUN_LABELS, "result_labels": RESULT_LABELS}
-
-    @app.template_filter("moment")
-    def moment(timestamp):
-        if timestamp is None:
-            return "—"
-        return datetime.fromtimestamp(timestamp, timezone.utc).strftime("%d.%m.%Y %H:%M:%S")
+        return {"csrf_token": csrf_token}
 
     @app.errorhandler(ProjectError)
     def domain_error(error):
@@ -83,7 +60,7 @@ def create_app(database_path: Path, project_root: Path, *, executor=None):
 
     @app.get("/")
     def index():
-        return render_template("index.html", suites=catalog.list_suites(), runs=run_service.history(limit=5))
+        return render_template("index.html", suites=catalog.list_suites())
 
     @app.post("/suites")
     def create_suite():
@@ -92,10 +69,7 @@ def create_app(database_path: Path, project_root: Path, *, executor=None):
 
     @app.get("/suites/<suite_id>")
     def suite_detail(suite_id):
-        return render_template(
-            "suite.html", suite=catalog.get_suite(suite_id),
-            schedule=scheduler.get_schedule(suite_id), runs=run_service.history(suite_id, limit=10),
-        )
+        return render_template("suite.html", suite=catalog.get_suite(suite_id))
 
     @app.post("/suites/<suite_id>/tests")
     def add_test(suite_id):
@@ -109,44 +83,5 @@ def create_app(database_path: Path, project_root: Path, *, executor=None):
     def remove_test(suite_id, case_id):
         catalog.remove_test(suite_id, case_id)
         return redirect(url_for("suite_detail", suite_id=suite_id), code=303)
-
-    @app.post("/suites/<suite_id>/schedule")
-    def configure_schedule(suite_id):
-        scheduler.configure(suite_id, request.form.get("interval", ""), "enabled" in request.form)
-        return redirect(url_for("suite_detail", suite_id=suite_id), code=303)
-
-    @app.post("/suites/<suite_id>/runs")
-    def start_run(suite_id):
-        run_id = run_service.enqueue(suite_id)
-        return redirect(url_for("run_detail", run_id=run_id), code=303)
-
-    @app.get("/runs")
-    def history():
-        page = request.args.get("page", default=1, type=int)
-        if not 1 <= page <= 1_000_000:
-            abort(404)
-        page_size = 50
-        runs = run_service.history(limit=page_size + 1, offset=(page - 1) * page_size)
-        return render_template("history.html", runs=runs[:page_size], page=page, has_next=len(runs) > page_size)
-
-    @app.get("/runs/<run_id>")
-    def run_detail(run_id):
-        run = run_service.get_run(run_id)
-        report = reports.generate(run_id) if run.status.terminal else None
-        return render_template("run.html", run=run, report=report)
-
-    @app.get("/runs/<run_id>/progress")
-    def run_progress(run_id):
-        run = run_service.get_run(run_id)
-        response = app.json.response({"status": run.status, "completed": run.completed, "total": run.total})
-        response.cache_control.no_store = True
-        return response
-
-    @app.get("/runs/<run_id>/report.csv")
-    def download_report(run_id):
-        return Response(
-            reports.export_csv(run_id), content_type="text/csv; charset=utf-8",
-            headers={"Content-Disposition": f'attachment; filename="run-{run_id}.csv"'},
-        )
 
     return app

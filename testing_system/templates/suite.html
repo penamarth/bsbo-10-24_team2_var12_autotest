@@ -4,10 +4,6 @@
 <a class="breadcrumb" href="{{ url_for('index') }}">← Все наборы</a>
 <header class="page-heading heading-with-action">
   <div><h1>{{ suite.name }}</h1><p>Тестов в наборе: {{ suite.tests|length }}</p></div>
-  <form action="{{ url_for('start_run', suite_id=suite.id) }}" method="post">
-    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
-    <button type="submit" {% if not suite.tests %}disabled{% endif %}>Запустить набор</button>
-  </form>
 </header>
 <div class="split">
   <section>
@@ -45,22 +41,6 @@
       </form>
     </section>
   </section>
-  <section class="panel padded schedule">
-    <h2>Расписание</h2>
-    {% if schedule and schedule.enabled %}
-    <p class="muted">Следующий запуск <strong class="secondary-line">{{ schedule.next_run_at|moment }} UTC</strong></p>
-    {% else %}<p class="muted">Автоматический запуск выключен.</p>{% endif %}
-    <form action="{{ url_for('configure_schedule', suite_id=suite.id) }}" method="post">
-      <input type="hidden" name="csrf" value="{{ csrf_token() }}">
-      <label for="interval">Интервал, секунды</label>
-      <input id="interval" name="interval" type="number" min="1" max="604800" value="{{ schedule.interval if schedule else 60 }}" required>
-      <label class="checkbox"><input type="checkbox" name="enabled" {% if schedule and schedule.enabled %}checked{% endif %}> Включить расписание</label>
-      <button class="secondary" type="submit">Сохранить</button>
-    </form>
-  </section>
+
 </div>
-<section class="section">
-  <h2 class="outside-title">Последние прогоны набора</h2>
-  <div class="panel">{% include "_runs.html" %}</div>
-</section>
 {% endblock %}

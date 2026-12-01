@@ -5,7 +5,6 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}Автоматическое тестирование{% endblock %}</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}">
-  <script defer src="{{ url_for('static', filename='progress.js') }}"></script>
 </head>
 <body>
   <a class="skip" href="#content">К содержимому</a>
@@ -14,7 +13,6 @@
       <a class="brand" href="{{ url_for('index') }}"><span aria-hidden="true">✓</span> Автотесты</a>
       <nav aria-label="Основная навигация">
         <a href="{{ url_for('index') }}" {% if request.endpoint == 'index' or request.endpoint == 'suite_detail' %}aria-current="page"{% endif %}>Наборы</a>
-        <a href="{{ url_for('history') }}" {% if request.endpoint == 'history' or request.endpoint == 'run_detail' %}aria-current="page"{% endif %}>История</a>
       </nav>
     </div>
   </header>
