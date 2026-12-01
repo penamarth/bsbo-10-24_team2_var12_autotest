@@ -1,7 +1,8 @@
 import re
 from pathlib import Path, PurePosixPath
+from time import time
 
-from .domain import ProjectError
+from .domain import Conflict, ProjectError
 
 
 def label(value, field):
@@ -61,3 +62,28 @@ class TestCatalog:
     def get_suite(self, suite_id):
         with self.database.transaction() as connection:
             return self.repository.find(connection, suite_id)
+
+
+class RunService:
+    def __init__(self, database, suites, runs):
+        self.database = database
+        self.suites = suites
+        self.runs = runs
+
+    def enqueue_in(self, connection, suite_id, now):
+        suite = self.suites.find(connection, suite_id)
+        if not suite.tests:
+            raise Conflict("Добавьте хотя бы один тест перед запуском набора.")
+        return self.runs.enqueue(connection, suite, now)
+
+    def enqueue(self, suite_id):
+        with self.database.transaction(write=True) as connection:
+            return self.enqueue_in(connection, suite_id, time())
+
+    def get_run(self, run_id):
+        with self.database.transaction() as connection:
+            return self.runs.find(connection, run_id)
+
+    def history(self, suite_id=None, *, limit=100, offset=0):
+        with self.database.transaction() as connection:
+            return self.runs.history(connection, suite_id, limit, offset)

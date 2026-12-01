@@ -1,7 +1,10 @@
 import sqlite3
 from uuid import uuid4
 
-from .domain import Conflict, NotFound, TestCase, TestSuite
+from .domain import (
+    Conflict, NotFound, RunStatus, RunTest,
+    TestCase, TestRun, TestSuite,
+)
 
 
 def new_id():
@@ -57,3 +60,56 @@ class SqliteSuiteRepository:
                FROM suites LEFT JOIN cases ON cases.suite_id = suites.id
                GROUP BY suites.id ORDER BY suites.rowid DESC"""
         ).fetchall()
+
+
+class SqliteRunRepository:
+    summaries = """
+        SELECT id, suite_id, suite_name, status, created_at, started_at, finished_at,
+               schedule_id, scheduled_for, error_message,
+               (SELECT COUNT(*) FROM run_tests WHERE run_id = runs.id) AS total,
+               0 AS completed
+        FROM runs
+    """
+
+    def enqueue(self, connection, suite, now):
+        run_id = new_id()
+        connection.execute(
+            """INSERT INTO runs (id, suite_id, suite_name, status, created_at)
+               VALUES (?, ?, ?, 'QUEUED', ?)""",
+            (run_id, suite.id, suite.name, now),
+        )
+        connection.executemany(
+            "INSERT INTO run_tests VALUES (?, ?, ?, ?, ?, ?)",
+            ((run_id, case.id, index, case.name, case.node_id, case.timeout)
+             for index, case in enumerate(suite.tests)),
+        )
+        return run_id
+
+    @staticmethod
+    def summary(row, tests=()):
+        fields = dict(row)
+        fields["status"] = RunStatus(fields["status"])
+        return TestRun(**fields, tests=tests)
+
+    def find(self, connection, run_id):
+        row = connection.execute(self.summaries + " WHERE id = ?", (run_id,)).fetchone()
+        if row is None:
+            raise NotFound("Прогон не найден.")
+        tests = connection.execute(
+            """SELECT t.case_id, t.name, t.node_id, t.timeout
+               FROM run_tests AS t
+               WHERE t.run_id = ? ORDER BY t.position""",
+            (run_id,),
+        )
+        return self.summary(row, tuple(RunTest(test['case_id'], test['name'], test['node_id'], test['timeout'], None) for test in tests))
+
+    def history(self, connection, suite_id=None, limit=100, offset=0):
+        order = " ORDER BY created_at DESC, rowid DESC LIMIT ? OFFSET ?"
+        if suite_id is None:
+            rows = connection.execute(self.summaries + order, (limit, offset))
+        else:
+            rows = connection.execute(
+                self.summaries + " WHERE suite_id = ?" + order,
+                (suite_id, limit, offset),
+            )
+        return [self.summary(row) for row in rows]

@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}История · Автотесты{% endblock %}
+{% block content %}
+<header class="page-heading"><h1>История прогонов</h1><p>Ручные запуски и запуски по расписанию.</p></header>
+<section class="panel" aria-label="Прогоны">{% include "_runs.html" %}</section>
+{% if has_next or page > 1 %}
+<nav class="pagination" aria-label="Страницы истории">
+  {% if page > 1 %}<a href="{{ url_for('history', page=page-1) }}">← Назад</a>{% endif %}
+  <span>Страница {{ page }}</span>
+  {% if has_next %}<a href="{{ url_for('history', page=page+1) }}">Дальше →</a>{% endif %}
+</nav>
+{% endif %}
+{% endblock %}

@@ -1,5 +1,6 @@
 import hmac
 import secrets
+from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -7,8 +8,17 @@ from flask import Flask, abort, redirect, render_template, request, session, url
 
 from .database import Database
 from .domain import Conflict, NotFound, ProjectError
-from .repositories import SqliteSuiteRepository
-from .services import TestCatalog
+from .repositories import SqliteRunRepository, SqliteSuiteRepository
+from .services import RunService, TestCatalog
+
+
+RUN_LABELS = {
+    "QUEUED": "В очереди", "RUNNING": "Выполняется", "FINISHED": "Завершён", "ERROR": "Прерван",
+}
+RESULT_LABELS = {
+    "PASSED": "Пройден", "FAILED": "Проверка упала", "ERROR": "Ошибка",
+    "SKIPPED": "Пропущен", "NOT_RUN": "Не запущен",
+}
 
 
 def create_app(database_path: Path, project_root: Path, *, executor=None):
@@ -18,7 +28,9 @@ def create_app(database_path: Path, project_root: Path, *, executor=None):
     database = Database(Path(database_path))
     database.initialize()
     suites = SqliteSuiteRepository()
+    runs = SqliteRunRepository()
     catalog = TestCatalog(database, suites, project_root)
+    run_service = RunService(database, suites, runs)
 
     app = Flask(__name__)
     app.config.update(
@@ -28,7 +40,8 @@ def create_app(database_path: Path, project_root: Path, *, executor=None):
         MAX_CONTENT_LENGTH=32768,
     )
     app.extensions["testing_system"] = SimpleNamespace(
-        database=database, catalog=catalog,
+        database=database, catalog=catalog, runs=run_service,
+        run_repository=runs,
     )
 
     @app.before_request
@@ -47,7 +60,13 @@ def create_app(database_path: Path, project_root: Path, *, executor=None):
                 session["csrf"] = secrets.token_hex(32)
             return session["csrf"]
 
-        return {"csrf_token": csrf_token}
+        return {"csrf_token": csrf_token, "run_labels": RUN_LABELS, "result_labels": RESULT_LABELS}
+
+    @app.template_filter("moment")
+    def moment(timestamp):
+        if timestamp is None:
+            return "—"
+        return datetime.fromtimestamp(timestamp, timezone.utc).strftime("%d.%m.%Y %H:%M:%S")
 
     @app.errorhandler(ProjectError)
     def domain_error(error):
@@ -60,7 +79,7 @@ def create_app(database_path: Path, project_root: Path, *, executor=None):
 
     @app.get("/")
     def index():
-        return render_template("index.html", suites=catalog.list_suites())
+        return render_template("index.html", suites=catalog.list_suites(), runs=run_service.history(limit=5))
 
     @app.post("/suites")
     def create_suite():
@@ -69,7 +88,10 @@ def create_app(database_path: Path, project_root: Path, *, executor=None):
 
     @app.get("/suites/<suite_id>")
     def suite_detail(suite_id):
-        return render_template("suite.html", suite=catalog.get_suite(suite_id))
+        return render_template(
+            "suite.html", suite=catalog.get_suite(suite_id),
+            runs=run_service.history(suite_id, limit=10),
+        )
 
     @app.post("/suites/<suite_id>/tests")
     def add_test(suite_id):
@@ -83,5 +105,31 @@ def create_app(database_path: Path, project_root: Path, *, executor=None):
     def remove_test(suite_id, case_id):
         catalog.remove_test(suite_id, case_id)
         return redirect(url_for("suite_detail", suite_id=suite_id), code=303)
+
+    @app.post("/suites/<suite_id>/runs")
+    def start_run(suite_id):
+        run_id = run_service.enqueue(suite_id)
+        return redirect(url_for("run_detail", run_id=run_id), code=303)
+
+    @app.get("/runs")
+    def history():
+        page = request.args.get("page", default=1, type=int)
+        if not 1 <= page <= 1_000_000:
+            abort(404)
+        page_size = 50
+        runs = run_service.history(limit=page_size + 1, offset=(page - 1) * page_size)
+        return render_template("history.html", runs=runs[:page_size], page=page, has_next=len(runs) > page_size)
+
+    @app.get("/runs/<run_id>")
+    def run_detail(run_id):
+        run = run_service.get_run(run_id)
+        return render_template("run.html", run=run)
+
+    @app.get("/runs/<run_id>/progress")
+    def run_progress(run_id):
+        run = run_service.get_run(run_id)
+        response = app.json.response({"status": run.status, "completed": run.completed, "total": run.total})
+        response.cache_control.no_store = True
+        return response
 
     return app

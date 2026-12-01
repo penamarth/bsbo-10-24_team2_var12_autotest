@@ -16,6 +16,39 @@ CREATE TABLE IF NOT EXISTS cases (
     timeout INTEGER NOT NULL CHECK(timeout > 0),
     UNIQUE (suite_id, node_id)
 );
+CREATE TABLE IF NOT EXISTS schedules (
+    id TEXT PRIMARY KEY,
+    suite_id TEXT NOT NULL UNIQUE REFERENCES suites(id),
+    interval INTEGER NOT NULL CHECK(interval > 0),
+    next_run_at REAL NOT NULL,
+    enabled INTEGER NOT NULL CHECK(enabled IN (0, 1))
+);
+CREATE TABLE IF NOT EXISTS runs (
+    id TEXT PRIMARY KEY,
+    suite_id TEXT NOT NULL REFERENCES suites(id),
+    suite_name TEXT NOT NULL,
+    status TEXT NOT NULL CHECK(status IN ('QUEUED', 'RUNNING', 'FINISHED', 'ERROR')),
+    created_at REAL NOT NULL,
+    started_at REAL,
+    finished_at REAL,
+    lease_until REAL,
+    schedule_id TEXT REFERENCES schedules(id),
+    scheduled_for REAL,
+    error_message TEXT,
+    CHECK((schedule_id IS NULL) = (scheduled_for IS NULL)),
+    UNIQUE (schedule_id, scheduled_for)
+);
+CREATE INDEX IF NOT EXISTS run_queue ON runs(status, created_at);
+CREATE INDEX IF NOT EXISTS suite_history ON runs(suite_id, created_at);
+CREATE TABLE IF NOT EXISTS run_tests (
+    run_id TEXT NOT NULL REFERENCES runs(id),
+    case_id TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    node_id TEXT NOT NULL,
+    timeout INTEGER NOT NULL,
+    PRIMARY KEY (run_id, case_id)
+);
 
 """
 
