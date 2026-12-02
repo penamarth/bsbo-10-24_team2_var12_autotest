@@ -2,7 +2,7 @@ import sqlite3
 from uuid import uuid4
 
 from .domain import (
-    Conflict, NotFound, ResultStatus, RunStatus, RunTest,
+    Conflict, NotFound, ResultStatus, RunStatus, RunTest, Schedule,
     TestCase, TestResult, TestRun, TestSuite,
 )
 
@@ -39,6 +39,11 @@ class SqliteSuiteRepository:
         )
         if deleted.rowcount == 0:
             raise NotFound("Тест не найден в этом наборе.")
+        connection.execute(
+            """UPDATE schedules SET enabled = 0 WHERE suite_id = ?
+               AND NOT EXISTS (SELECT 1 FROM cases WHERE suite_id = ?)""",
+            (suite_id, suite_id),
+        )
 
     def require(self, connection, suite_id):
         row = connection.execute("SELECT * FROM suites WHERE id = ?", (suite_id,)).fetchone()
@@ -62,6 +67,41 @@ class SqliteSuiteRepository:
         ).fetchall()
 
 
+class SqliteScheduleRepository:
+    @staticmethod
+    def from_row(row):
+        if row is not None:
+            return Schedule(row["id"], row["suite_id"], row["interval"], row["next_run_at"], bool(row["enabled"]))
+        return None
+
+    def find_by_suite(self, connection, suite_id):
+        row = connection.execute("SELECT * FROM schedules WHERE suite_id = ?", (suite_id,)).fetchone()
+        return self.from_row(row)
+
+    def find_due(self, connection, now):
+        rows = connection.execute(
+            "SELECT * FROM schedules WHERE enabled = 1 AND next_run_at <= ? ORDER BY next_run_at",
+            (now,),
+        )
+        return [self.from_row(row) for row in rows]
+
+    def configure(self, connection, suite_id, interval, enabled, now):
+        connection.execute(
+            """INSERT INTO schedules VALUES (?, ?, ?, ?, ?)
+               ON CONFLICT(suite_id) DO UPDATE SET interval=excluded.interval,
+                 next_run_at=CASE WHEN schedules.enabled = 1 AND excluded.enabled = 1
+                   AND schedules.interval = excluded.interval THEN schedules.next_run_at
+                   ELSE excluded.next_run_at END, enabled=excluded.enabled""",
+            (new_id(), suite_id, interval, now + interval, enabled),
+        )
+
+    def advance(self, connection, schedule, now):
+        connection.execute(
+            "UPDATE schedules SET next_run_at = ? WHERE id = ?",
+            (schedule.next_after(now), schedule.id),
+        )
+
+
 class SqliteRunRepository:
     summaries = """
         SELECT id, suite_id, suite_name, status, created_at, started_at, finished_at,
@@ -71,12 +111,21 @@ class SqliteRunRepository:
         FROM runs
     """
 
-    def enqueue(self, connection, suite, now):
+    def enqueue(self, connection, suite, now, schedule=None):
+        schedule_id = schedule.id if schedule else None
+        scheduled_for = schedule.next_run_at if schedule else None
+        if schedule:
+            existing = connection.execute(
+                "SELECT id FROM runs WHERE schedule_id = ? AND scheduled_for = ?",
+                (schedule_id, scheduled_for),
+            ).fetchone()
+            if existing is not None:
+                return existing["id"]
         run_id = new_id()
         connection.execute(
-            """INSERT INTO runs (id, suite_id, suite_name, status, created_at)
-               VALUES (?, ?, ?, 'QUEUED', ?)""",
-            (run_id, suite.id, suite.name, now),
+            """INSERT INTO runs (id, suite_id, suite_name, status, created_at, schedule_id, scheduled_for)
+               VALUES (?, ?, ?, 'QUEUED', ?, ?, ?)""",
+            (run_id, suite.id, suite.name, now, schedule_id, scheduled_for),
         )
         connection.executemany(
             "INSERT INTO run_tests VALUES (?, ?, ?, ?, ?, ?)",

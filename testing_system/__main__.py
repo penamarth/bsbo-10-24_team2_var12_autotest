@@ -15,7 +15,7 @@ def main():
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     app = create_app(args.database, args.project)
     services = app.extensions["testing_system"]
-    with Runtime(services.runner):
+    with Runtime(services.scheduler, services.runner):
         app.run(host="127.0.0.1", port=args.port, use_reloader=False)
 
 

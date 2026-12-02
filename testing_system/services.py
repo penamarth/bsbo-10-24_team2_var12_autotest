@@ -74,11 +74,11 @@ class RunService:
         self.suites = suites
         self.runs = runs
 
-    def enqueue_in(self, connection, suite_id, now):
+    def enqueue_in(self, connection, suite_id, now, schedule=None):
         suite = self.suites.find(connection, suite_id)
         if not suite.tests:
             raise Conflict("Добавьте хотя бы один тест перед запуском набора.")
-        return self.runs.enqueue(connection, suite, now)
+        return self.runs.enqueue(connection, suite, now, schedule)
 
     def enqueue(self, suite_id):
         with self.database.transaction(write=True) as connection:
@@ -91,6 +91,36 @@ class RunService:
     def history(self, suite_id=None, *, limit=100, offset=0):
         with self.database.transaction() as connection:
             return self.runs.history(connection, suite_id, limit, offset)
+
+
+class Scheduler:
+    def __init__(self, database, repository, suites, run_service):
+        self.database = database
+        self.repository = repository
+        self.suites = suites
+        self.run_service = run_service
+
+    def configure(self, suite_id, interval, enabled, now=None):
+        interval = positive_integer(interval, "Интервал", 604800)
+        now = time() if now is None else now
+        with self.database.transaction(write=True) as connection:
+            suite = self.suites.find(connection, suite_id)
+            if enabled and not suite.tests:
+                raise Conflict("Добавьте тесты, чтобы включить расписание.")
+            self.repository.configure(connection, suite_id, interval, bool(enabled), now)
+
+    def get_schedule(self, suite_id):
+        with self.database.transaction() as connection:
+            return self.repository.find_by_suite(connection, suite_id)
+
+    def tick(self, now=None):
+        now = time() if now is None else now
+        with self.database.transaction(write=True) as connection:
+            due = self.repository.find_due(connection, now)
+            for schedule in due:
+                self.run_service.enqueue_in(connection, schedule.suite_id, now, schedule)
+                self.repository.advance(connection, schedule, now)
+            return len(due)
 
 
 class TestRunner:

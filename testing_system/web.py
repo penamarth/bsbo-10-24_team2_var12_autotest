@@ -9,8 +9,8 @@ from flask import Flask, abort, redirect, render_template, request, session, url
 from .database import Database
 from .domain import Conflict, NotFound, ProjectError
 from .executor import PytestExecutor
-from .repositories import SqliteRunRepository, SqliteSuiteRepository
-from .services import RunService, TestCatalog, TestRunner
+from .repositories import SqliteRunRepository, SqliteScheduleRepository, SqliteSuiteRepository
+from .services import RunService, Scheduler, TestCatalog, TestRunner
 
 
 RUN_LABELS = {
@@ -32,6 +32,7 @@ def create_app(database_path: Path, project_root: Path, *, executor=None):
     runs = SqliteRunRepository()
     catalog = TestCatalog(database, suites, project_root)
     run_service = RunService(database, suites, runs)
+    scheduler = Scheduler(database, SqliteScheduleRepository(), suites, run_service)
     runner = TestRunner(database, runs, executor if executor is not None else PytestExecutor(project_root))
 
     app = Flask(__name__)
@@ -42,7 +43,7 @@ def create_app(database_path: Path, project_root: Path, *, executor=None):
         MAX_CONTENT_LENGTH=32768,
     )
     app.extensions["testing_system"] = SimpleNamespace(
-        database=database, catalog=catalog, runs=run_service,
+        database=database, catalog=catalog, runs=run_service, scheduler=scheduler,
         runner=runner, run_repository=runs,
     )
 
@@ -92,7 +93,7 @@ def create_app(database_path: Path, project_root: Path, *, executor=None):
     def suite_detail(suite_id):
         return render_template(
             "suite.html", suite=catalog.get_suite(suite_id),
-            runs=run_service.history(suite_id, limit=10),
+            schedule=scheduler.get_schedule(suite_id), runs=run_service.history(suite_id, limit=10),
         )
 
     @app.post("/suites/<suite_id>/tests")
@@ -106,6 +107,11 @@ def create_app(database_path: Path, project_root: Path, *, executor=None):
     @app.post("/suites/<suite_id>/tests/<case_id>/delete")
     def remove_test(suite_id, case_id):
         catalog.remove_test(suite_id, case_id)
+        return redirect(url_for("suite_detail", suite_id=suite_id), code=303)
+
+    @app.post("/suites/<suite_id>/schedule")
+    def configure_schedule(suite_id):
+        scheduler.configure(suite_id, request.form.get("interval", ""), "enabled" in request.form)
         return redirect(url_for("suite_detail", suite_id=suite_id), code=303)
 
     @app.post("/suites/<suite_id>/runs")

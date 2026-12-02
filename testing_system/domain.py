@@ -48,6 +48,19 @@ class TestSuite:
 
 
 @dataclass(frozen=True)
+class Schedule:
+    id: str
+    suite_id: str
+    interval: int
+    next_run_at: float
+    enabled: bool
+
+    def next_after(self, now: float) -> float:
+        cycles = max(1, int((now - self.next_run_at) // self.interval) + 1)
+        return self.next_run_at + cycles * self.interval
+
+
+@dataclass(frozen=True)
 class TestResult:
     status: ResultStatus
     duration_ms: int

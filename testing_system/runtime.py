@@ -6,13 +6,14 @@ logger = logging.getLogger(__name__)
 
 
 class Runtime:
-    def __init__(self, runner):
+    def __init__(self, scheduler, runner):
+        self.scheduler = scheduler
         self.runner = runner
         self.stop_event = Event()
         self.threads = []
 
     def __enter__(self):
-        for name, task in (("runner", self.runner.run_next),):
+        for name, task in (("scheduler", self.scheduler.tick), ("runner", self.runner.run_next)):
             thread = Thread(target=self.loop, args=(task,), name=name, daemon=True)
             self.threads.append(thread)
             thread.start()
