@@ -2,8 +2,8 @@ import sqlite3
 from uuid import uuid4
 
 from .domain import (
-    Conflict, NotFound, RunStatus, RunTest,
-    TestCase, TestRun, TestSuite,
+    Conflict, NotFound, ResultStatus, RunStatus, RunTest,
+    TestCase, TestResult, TestRun, TestSuite,
 )
 
 
@@ -67,7 +67,7 @@ class SqliteRunRepository:
         SELECT id, suite_id, suite_name, status, created_at, started_at, finished_at,
                schedule_id, scheduled_for, error_message,
                (SELECT COUNT(*) FROM run_tests WHERE run_id = runs.id) AS total,
-               0 AS completed
+               (SELECT COUNT(*) FROM results WHERE run_id = runs.id) AS completed
         FROM runs
     """
 
@@ -85,6 +85,50 @@ class SqliteRunRepository:
         )
         return run_id
 
+    def claim_next(self, connection, now):
+        connection.execute(
+            """UPDATE runs SET status = 'ERROR', finished_at = ?, lease_until = NULL,
+                      error_message = 'Исполнитель прервал работу.'
+               WHERE status = 'RUNNING' AND lease_until <= ?""",
+            (now, now),
+        )
+        row = connection.execute(
+            "SELECT id FROM runs WHERE status = 'QUEUED' ORDER BY created_at, rowid LIMIT 1"
+        ).fetchone()
+        if row is None:
+            return None
+        connection.execute(
+            "UPDATE runs SET status = 'RUNNING', started_at = ?, lease_until = ? WHERE id = ?",
+            (now, now + 30, row["id"]),
+        )
+        return self.find(connection, row["id"])
+
+    def renew(self, connection, run_id, deadline):
+        cursor = connection.execute(
+            "UPDATE runs SET lease_until = ? WHERE id = ? AND status = 'RUNNING'",
+            (deadline, run_id),
+        )
+        if cursor.rowcount != 1:
+            raise Conflict("Прогон уже завершён.")
+
+    def save_result(self, connection, run_id, case_id, result):
+        cursor = connection.execute(
+            """INSERT INTO results (run_id, case_id, status, duration_ms, details)
+               SELECT ?, ?, ?, ?, ?
+               FROM runs WHERE id = ? AND status = 'RUNNING'
+               ON CONFLICT(run_id, case_id) DO NOTHING""",
+            (run_id, case_id, result.status, result.duration_ms, result.details, run_id),
+        )
+        if cursor.rowcount != 1:
+            raise Conflict("Прогон завершён или результат уже записан.")
+
+    def finish(self, connection, run_id, now, status, error_message=None):
+        connection.execute(
+            """UPDATE runs SET status = ?, finished_at = ?, lease_until = NULL, error_message = ?
+               WHERE id = ? AND status = 'RUNNING'""",
+            (status, now, error_message, run_id),
+        )
+
     @staticmethod
     def summary(row, tests=()):
         fields = dict(row)
@@ -96,12 +140,19 @@ class SqliteRunRepository:
         if row is None:
             raise NotFound("Прогон не найден.")
         tests = connection.execute(
-            """SELECT t.case_id, t.name, t.node_id, t.timeout
-               FROM run_tests AS t
+            """SELECT t.case_id, t.name, t.node_id, t.timeout, r.status, r.duration_ms, r.details
+               FROM run_tests AS t LEFT JOIN results AS r USING (run_id, case_id)
                WHERE t.run_id = ? ORDER BY t.position""",
             (run_id,),
         )
-        return self.summary(row, tuple(RunTest(test['case_id'], test['name'], test['node_id'], test['timeout'], None) for test in tests))
+        return self.summary(row, tuple(self.make_test(test) for test in tests))
+
+    @staticmethod
+    def make_test(row):
+        result = None
+        if row["status"] is not None:
+            result = TestResult(ResultStatus(row["status"]), row["duration_ms"], row["details"])
+        return RunTest(row["case_id"], row["name"], row["node_id"], row["timeout"], result)
 
     def history(self, connection, suite_id=None, limit=100, offset=0):
         order = " ORDER BY created_at DESC, rowid DESC LIMIT ? OFFSET ?"

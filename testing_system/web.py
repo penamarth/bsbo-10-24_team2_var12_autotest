@@ -8,8 +8,9 @@ from flask import Flask, abort, redirect, render_template, request, session, url
 
 from .database import Database
 from .domain import Conflict, NotFound, ProjectError
+from .executor import PytestExecutor
 from .repositories import SqliteRunRepository, SqliteSuiteRepository
-from .services import RunService, TestCatalog
+from .services import RunService, TestCatalog, TestRunner
 
 
 RUN_LABELS = {
@@ -31,6 +32,7 @@ def create_app(database_path: Path, project_root: Path, *, executor=None):
     runs = SqliteRunRepository()
     catalog = TestCatalog(database, suites, project_root)
     run_service = RunService(database, suites, runs)
+    runner = TestRunner(database, runs, executor if executor is not None else PytestExecutor(project_root))
 
     app = Flask(__name__)
     app.config.update(
@@ -41,7 +43,7 @@ def create_app(database_path: Path, project_root: Path, *, executor=None):
     )
     app.extensions["testing_system"] = SimpleNamespace(
         database=database, catalog=catalog, runs=run_service,
-        run_repository=runs,
+        runner=runner, run_repository=runs,
     )
 
     @app.before_request

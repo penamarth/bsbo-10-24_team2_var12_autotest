@@ -2,6 +2,7 @@ import argparse
 import logging
 from pathlib import Path
 
+from .runtime import Runtime
 from .web import create_app
 
 
@@ -13,7 +14,9 @@ def main():
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     app = create_app(args.database, args.project)
-    app.run(host="127.0.0.1", port=args.port, use_reloader=False)
+    services = app.extensions["testing_system"]
+    with Runtime(services.runner):
+        app.run(host="127.0.0.1", port=args.port, use_reloader=False)
 
 
 if __name__ == "__main__":

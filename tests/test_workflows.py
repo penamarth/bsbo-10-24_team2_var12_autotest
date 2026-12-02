@@ -1,9 +1,12 @@
 import re
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from time import time
 
 import pytest
 
-from testing_system.domain import RunStatus
+from testing_system.domain import ResultStatus, RunStatus
+from testing_system.executor import PytestExecutor
 from testing_system.web import create_app
 
 
@@ -64,8 +67,46 @@ def test_remove_test_preserves_queued_run(app):
     assert not services.catalog.get_suite(suite_id).tests
     assert client.post(suite_url + "/runs", data=form).status_code == 409
 
-    run = services.runs.get_run(run_id)
-    assert run.status == RunStatus.QUEUED
-    saved, = run.tests
+    assert services.runner.run_next()
+    saved, = services.runs.get_run(run_id).tests
     assert saved.case_id == case_id
-    assert saved.result is None
+    assert saved.result.status == ResultStatus.PASSED
+
+
+def test_claim_is_atomic_and_expires(app):
+    services = app.extensions["testing_system"]
+    suite_id = services.catalog.create_suite("Набор")
+    services.catalog.add_test(suite_id, "Первый", "example_cases.py::test_first", 10)
+    run_id = services.runs.enqueue(suite_id)
+    now = time()
+
+    def claim(moment):
+        with services.database.transaction(write=True) as connection:
+            return services.run_repository.claim_next(connection, moment)
+
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        first, second = workers.map(claim, [now, now])
+    assert sorted(run.id for run in (first, second) if run is not None) == [run_id]
+    assert services.runs.get_run(run_id).status == RunStatus.RUNNING
+    assert claim(now + 31) is None
+    run = services.runs.get_run(run_id)
+    assert run.status == RunStatus.ERROR
+    assert run.completed == 0
+
+
+def test_real_pytest_skip_and_fixture_failure(tmp_path):
+    (tmp_path / "test_outcomes.py").write_text(
+        'import pytest\n'
+        '@pytest.fixture\ndef broken():\n    raise RuntimeError("неисправная фикстура")\n'
+        'def test_bad_fixture(broken):\n    pass\n'
+        'def test_skip():\n    pytest.skip("не применимо")\n',
+        encoding="utf-8",
+    )
+    services = create_app(tmp_path / "test.sqlite3", tmp_path, executor=PytestExecutor(tmp_path)).extensions["testing_system"]
+    suite_id = services.catalog.create_suite("Исходы")
+    for node in ("test_skip", "test_bad_fixture"):
+        services.catalog.add_test(suite_id, node, f"test_outcomes.py::{node}", 10)
+    run_id = services.runs.enqueue(suite_id)
+    assert services.runner.run_next()
+    run = services.runs.get_run(run_id)
+    assert [test.result.status for test in run.tests] == [ResultStatus.SKIPPED, ResultStatus.ERROR]

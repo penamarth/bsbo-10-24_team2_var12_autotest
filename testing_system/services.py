@@ -1,8 +1,12 @@
+import logging
 import re
 from pathlib import Path, PurePosixPath
 from time import time
 
-from .domain import Conflict, ProjectError
+from .domain import Conflict, ProjectError, RunStatus
+
+
+logger = logging.getLogger(__name__)
 
 
 def label(value, field):
@@ -87,3 +91,33 @@ class RunService:
     def history(self, suite_id=None, *, limit=100, offset=0):
         with self.database.transaction() as connection:
             return self.runs.history(connection, suite_id, limit, offset)
+
+
+class TestRunner:
+    def __init__(self, database, repository, executor):
+        self.database = database
+        self.repository = repository
+        self.executor = executor
+
+    def run_next(self):
+        with self.database.transaction(write=True) as connection:
+            run = self.repository.claim_next(connection, time())
+        if run is None:
+            return False
+
+        status = RunStatus.FINISHED
+        error_message = None
+        try:
+            for test in run.tests:
+                with self.database.transaction(write=True) as connection:
+                    self.repository.renew(connection, run.id, time() + test.timeout + 30)
+                result = self.executor.execute(test)
+                with self.database.transaction(write=True) as connection:
+                    self.repository.save_result(connection, run.id, test.case_id, result)
+        except Exception:
+            logger.exception("Не удалось завершить прогон %s", run.id)
+            status = RunStatus.ERROR
+            error_message = "Исполнитель прервал прогон. Сохранённые результаты доступны в истории."
+        with self.database.transaction(write=True) as connection:
+            self.repository.finish(connection, run.id, time(), status, error_message)
+        return True

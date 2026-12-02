@@ -49,7 +49,15 @@ CREATE TABLE IF NOT EXISTS run_tests (
     timeout INTEGER NOT NULL,
     PRIMARY KEY (run_id, case_id)
 );
-
+CREATE TABLE IF NOT EXISTS results (
+    run_id TEXT NOT NULL,
+    case_id TEXT NOT NULL,
+    status TEXT NOT NULL CHECK(status IN ('PASSED', 'FAILED', 'ERROR', 'SKIPPED')),
+    duration_ms INTEGER NOT NULL CHECK(duration_ms >= 0),
+    details TEXT NOT NULL,
+    PRIMARY KEY (run_id, case_id),
+    FOREIGN KEY (run_id, case_id) REFERENCES run_tests(run_id, case_id)
+);
 """
 
 
