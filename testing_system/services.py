@@ -1,9 +1,11 @@
+import csv
+import io
 import logging
 import re
 from pathlib import Path, PurePosixPath
 from time import time
 
-from .domain import Conflict, ProjectError, RunStatus
+from .domain import Conflict, ProjectError, Report, ResultStatus, RunStatus
 
 
 logger = logging.getLogger(__name__)
@@ -66,6 +68,32 @@ class TestCatalog:
     def get_suite(self, suite_id):
         with self.database.transaction() as connection:
             return self.repository.find(connection, suite_id)
+
+    def seed_demo(self):
+        specs = (
+            ("Успешная проверка", "demo/demo_cases.py::test_passes", 10),
+            ("Падение проверки", "demo/demo_cases.py::test_fails", 10),
+            ("Тайм-аут", "demo/demo_cases.py::test_times_out", 2),
+        )
+        return self._seed_demo_suite("Демонстрационный набор", specs)
+
+    def seed_order_checks(self):
+        specs = (
+            ("Защита от дублей заказа", "demo/demo_cases.py::test_order_rejects_duplicate_id", 10),
+            ("Заказ ниже порога скидки", "demo/demo_cases.py::test_order_below_discount_threshold", 10),
+        )
+        return self._seed_demo_suite("Проверки оформления заказа", specs)
+
+    def _seed_demo_suite(self, suite_name, specs):
+        validated = [(name, self.validate_node_id(node_id), timeout) for name, node_id, timeout in specs]
+        with self.database.transaction(write=True) as connection:
+            existing = connection.execute("SELECT id FROM suites WHERE name = ?", (suite_name,)).fetchone()
+            if existing is not None:
+                return existing["id"]
+            suite_id = self.repository.create(connection, suite_name)
+            for name, node_id, timeout in validated:
+                self.repository.add(connection, suite_id, name, node_id, timeout)
+            return suite_id
 
 
 class RunService:
@@ -151,3 +179,44 @@ class TestRunner:
         with self.database.transaction(write=True) as connection:
             self.repository.finish(connection, run.id, time(), status, error_message)
         return True
+
+
+class ReportService:
+    def __init__(self, run_service, exporter):
+        self.run_service = run_service
+        self.exporter = exporter
+
+    def generate(self, run_id):
+        run = self.run_service.get_run(run_id)
+        if not run.status.terminal:
+            raise Conflict("Отчёт станет доступен после завершения прогона.")
+        counts = dict.fromkeys(ResultStatus, 0)
+        for test in run.tests:
+            if test.result is not None:
+                counts[test.result.status] += 1
+        return Report(run, counts, run.total - run.completed)
+
+    def export_csv(self, run_id):
+        return self.exporter.export(self.generate(run_id))
+
+
+class CsvReportExporter:
+    @staticmethod
+    def safe_cell(value):
+        if value.startswith(("\t", "\r", "\n")) or value.lstrip().startswith(("=", "+", "-", "@")):
+            return "'" + value
+        return value
+
+    def export(self, report):
+        output = io.StringIO(newline="")
+        writer = csv.writer(output)
+        writer.writerow(("run_id", "test_name", "node_id", "status", "duration_ms", "details"))
+        for test in report.run.tests:
+            result = test.result
+            writer.writerow((
+                report.run.id, self.safe_cell(test.name), self.safe_cell(test.node_id),
+                result.status if result is not None else "NOT_RUN",
+                result.duration_ms if result is not None else "",
+                self.safe_cell(result.details) if result is not None else "",
+            ))
+        return output.getvalue().encode("utf-8-sig")

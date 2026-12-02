@@ -1,0 +1,35 @@
+@startuml
+title Вариант 12. Общая диаграмма прецедентов
+left to right direction
+
+actor "Тестировщик" as User
+actor "pytest" as Executor <<внешняя система>>
+
+rectangle "Система автоматического тестирования" {
+  usecase "UC-01\nУправлять набором тестов" as Catalog
+  usecase "UC-02\nНастроить расписание" as Configure
+  usecase "UC-03\nЗапустить набор вручную" as Manual
+  usecase "UC-04\nЗапустить набор по расписанию" as Auto
+  usecase "Поставить прогон в очередь" as Queue
+  usecase "UC-05\nВыполнить прогон" as Run
+  usecase "Записать результаты тестов" as Save
+  usecase "UC-06\nПосмотреть прогресс и историю" as History
+  usecase "UC-07\nПолучить отчёт по прогону" as Report
+  usecase "UC-08\nСкачать CSV" as Csv
+}
+User -- Catalog
+User -- Configure
+User -- Manual
+User -- History
+User -- Report
+User -- Csv
+Executor -- Run
+Manual ..> Queue : <<include>>
+Auto ..> Queue : <<include>>
+Run ..> Save : <<include>>
+Csv ..> Report : <<include>>
+note bottom of Auto
+  Запуск инициируется таймером
+  для активного расписания.
+end note
+@enduml

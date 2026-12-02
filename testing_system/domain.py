@@ -91,3 +91,10 @@ class TestRun:
     total: int
     completed: int
     tests: tuple[RunTest, ...] = ()
+
+
+@dataclass(frozen=True)
+class Report:
+    run: TestRun
+    counts: dict[ResultStatus, int]
+    not_run: int

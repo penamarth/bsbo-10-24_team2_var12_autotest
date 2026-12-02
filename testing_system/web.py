@@ -4,13 +4,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
-from flask import Flask, abort, redirect, render_template, request, session, url_for
+from flask import Flask, Response, abort, redirect, render_template, request, session, url_for
 
 from .database import Database
 from .domain import Conflict, NotFound, ProjectError
 from .executor import PytestExecutor
 from .repositories import SqliteRunRepository, SqliteScheduleRepository, SqliteSuiteRepository
-from .services import RunService, Scheduler, TestCatalog, TestRunner
+from .services import CsvReportExporter, ReportService, RunService, Scheduler, TestCatalog, TestRunner
 
 
 RUN_LABELS = {
@@ -34,6 +34,7 @@ def create_app(database_path: Path, project_root: Path, *, executor=None):
     run_service = RunService(database, suites, runs)
     scheduler = Scheduler(database, SqliteScheduleRepository(), suites, run_service)
     runner = TestRunner(database, runs, executor if executor is not None else PytestExecutor(project_root))
+    reports = ReportService(run_service, CsvReportExporter())
 
     app = Flask(__name__)
     app.config.update(
@@ -44,7 +45,7 @@ def create_app(database_path: Path, project_root: Path, *, executor=None):
     )
     app.extensions["testing_system"] = SimpleNamespace(
         database=database, catalog=catalog, runs=run_service, scheduler=scheduler,
-        runner=runner, run_repository=runs,
+        runner=runner, reports=reports, run_repository=runs,
     )
 
     @app.before_request
@@ -131,7 +132,8 @@ def create_app(database_path: Path, project_root: Path, *, executor=None):
     @app.get("/runs/<run_id>")
     def run_detail(run_id):
         run = run_service.get_run(run_id)
-        return render_template("run.html", run=run)
+        report = reports.generate(run_id) if run.status.terminal else None
+        return render_template("run.html", run=run, report=report)
 
     @app.get("/runs/<run_id>/progress")
     def run_progress(run_id):
@@ -139,5 +141,12 @@ def create_app(database_path: Path, project_root: Path, *, executor=None):
         response = app.json.response({"status": run.status, "completed": run.completed, "total": run.total})
         response.cache_control.no_store = True
         return response
+
+    @app.get("/runs/<run_id>/report.csv")
+    def download_report(run_id):
+        return Response(
+            reports.export_csv(run_id), content_type="text/csv; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="run-{run_id}.csv"'},
+        )
 
     return app
