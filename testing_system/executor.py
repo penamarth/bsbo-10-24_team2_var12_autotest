@@ -3,7 +3,7 @@ import signal
 import subprocess
 import sys
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, TemporaryFile
 from time import monotonic
 from typing import Protocol
 from xml.etree import ElementTree
@@ -26,42 +26,59 @@ class PytestExecutor:
         return TestResult(status, duration_ms, details[-4000:])
 
     def run_pytest(self, test):
-        with TemporaryDirectory(prefix="variant12-pytest-") as directory:
+        with TemporaryDirectory(prefix="variant12-pytest-", ignore_cleanup_errors=os.name == "nt") as directory:
             junit = Path(directory) / "results.xml"
-            output = Path(directory) / "output.txt"
+            # On Windows the inherited log handle must not block removal of the JUnit directory.
             command = (
                 sys.executable, "-m", "pytest", "-q", "--color=no",
                 f"--junitxml={junit}", "--", f"./{test.node_id}",
             )
             try:
-                with output.open("wb") as log, subprocess.Popen(
-                    command, cwd=self.project_root, stdout=log,
-                    stderr=subprocess.STDOUT, start_new_session=os.name == "posix",
-                ) as process:
-                    try:
-                        code = process.wait(timeout=test.timeout)
-                    except subprocess.TimeoutExpired:
+                with TemporaryFile() as log:
+                    with subprocess.Popen(
+                        command, cwd=self.project_root, stdout=log,
+                        stderr=subprocess.STDOUT, start_new_session=os.name == "posix",
+                    ) as process:
                         try:
-                            if os.name == "posix":
-                                os.killpg(process.pid, signal.SIGKILL)
-                            else:
-                                process.kill()
-                        except ProcessLookupError:
-                            pass
-                        process.wait()
-                        return ResultStatus.ERROR, f"Превышен тайм-аут {test.timeout} с."
+                            code = process.wait(timeout=test.timeout)
+                        except subprocess.TimeoutExpired:
+                            self.terminate_tree(process)
+                            process.wait()
+                            return ResultStatus.ERROR, f"Превышен тайм-аут {test.timeout} с."
+
+                    try:
+                        if code in (0, 1):
+                            return self.parse_junit(junit)
+                    except (OSError, ElementTree.ParseError):
+                        pass
+                    size = log.seek(0, os.SEEK_END)
+                    log.seek(max(0, size - 3000))
+                    detail = log.read().decode("utf-8", errors="replace").strip()
+                    return ResultStatus.ERROR, f"pytest завершился с кодом {code}.\n{detail}".rstrip()
             except OSError as error:
                 return ResultStatus.ERROR, f"Не удалось запустить pytest. {error}"
 
-            try:
-                if code in (0, 1):
-                    return self.parse_junit(junit)
-            except (OSError, ElementTree.ParseError):
-                pass
-            with output.open("rb") as log:
-                log.seek(max(0, output.stat().st_size - 3000))
-                detail = log.read().decode("utf-8", errors="replace").strip()
-            return ResultStatus.ERROR, f"pytest завершился с кодом {code}.\n{detail}".rstrip()
+    @staticmethod
+    def terminate_tree(process):
+        try:
+            if os.name == "posix":
+                os.killpg(process.pid, signal.SIGKILL)
+                return
+            if os.name == "nt":
+                try:
+                    taskkill = Path(os.environ["SystemRoot"]) / "System32" / "taskkill.exe"
+                    subprocess.run(
+                        [taskkill, "/F", "/T", "/PID", str(process.pid)],
+                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                        creationflags=subprocess.CREATE_NO_WINDOW, timeout=5,
+                    )
+                except (KeyError, OSError, subprocess.TimeoutExpired):
+                    # Still terminate pytest if the system tool is unavailable.
+                    pass
+            if process.poll() is None:
+                process.kill()
+        except ProcessLookupError:
+            pass
 
     @staticmethod
     def parse_junit(junit):

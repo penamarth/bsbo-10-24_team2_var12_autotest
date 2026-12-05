@@ -1,12 +1,15 @@
 import csv
 import io
+import os
 import re
+import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from time import time
 
 import pytest
 
+from testing_system.__main__ import default_database
 from testing_system.domain import Conflict, ResultStatus, RunStatus, TestResult as CaseResult
 from testing_system.executor import PytestExecutor
 from testing_system.web import create_app
@@ -29,6 +32,55 @@ def csrf_from(client):
 
 def csv_rows(data):
     return list(csv.DictReader(io.StringIO(data.decode("utf-8-sig"), newline="")))
+
+
+def test_default_database_isolated_by_project(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    root = tmp_path.resolve()
+    local = default_database(root)
+    external = default_database(root / "external")
+    assert local == Path("instance/testing.sqlite3")
+    assert external == default_database(root / "external")
+    assert len({local, external, default_database(root / "other")}) == 3
+
+
+def test_database_records_project_and_preserves_legacy_runs(tmp_path):
+    project = tmp_path / "source"
+    other = tmp_path / "other"
+    for folder in (project, other):
+        folder.mkdir()
+        (folder / "test_same.py").write_text("def test_case():\n    pass\n", encoding="utf-8")
+
+    database = tmp_path / "test.sqlite3"
+    services = create_app(database, project).extensions["testing_system"]
+    suite_id = services.catalog.create_suite("Исходный набор")
+    services.catalog.add_test(suite_id, "Тест", "test_same.py::test_case", 10)
+    run_id = services.runs.enqueue(suite_id)
+    with services.database.transaction(write=True) as connection:
+        connection.execute("DROP TABLE project_binding")
+
+    reopened = create_app(database, project).extensions["testing_system"]
+    assert reopened.runs.get_run(run_id).status == RunStatus.QUEUED
+    with pytest.raises(ValueError, match="уже привязана"):
+        create_app(database, other)
+    assert reopened.runs.get_run(run_id).status == RunStatus.QUEUED
+
+
+def test_progress_does_not_load_test_details(app, monkeypatch):
+    services = app.extensions["testing_system"]
+    suite_id = services.catalog.seed_demo()
+    run_id = services.runs.enqueue(suite_id)
+
+    def unexpected_details(*args):
+        pytest.fail("Запрос прогресса загрузил подробности тестов")
+
+    monkeypatch.setattr(services.run_repository, "find", unexpected_details)
+    client = app.test_client()
+    response = client.get(f"/runs/{run_id}/progress")
+    assert response.status_code == 200
+    assert response.json == {"status": "QUEUED", "completed": 0, "total": 3}
+    assert response.cache_control.no_store
+    assert client.get("/runs/missing/progress").status_code == 404
 
 
 def test_real_manual_pytest_run_and_report(app):
@@ -198,6 +250,57 @@ def test_claim_is_atomic_and_expired_run_can_be_reported(app):
     report = services.reports.generate(run_id)
     assert report.run.status == RunStatus.ERROR
     assert report.not_run == 3
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Проверяет завершение дерева процессов Windows")
+def test_windows_timeout_stops_children_and_continues_run(tmp_path, monkeypatch):
+    monkeypatch.setenv("PYTEST_ADDOPTS", "-s")
+    monkeypatch.setenv("PYTEST_DISABLE_PLUGIN_AUTOLOAD", "1")
+    (tmp_path / "helper.py").write_text(
+        "import os\n"
+        "from pathlib import Path\n"
+        "from time import sleep\n"
+        "Path('helper.pid').write_text(str(os.getpid()), encoding='ascii')\n"
+        "sleep(30)\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "test_children.py").write_text(
+        "import subprocess\n"
+        "import sys\n"
+        "from time import sleep\n"
+        "def test_slow():\n"
+        "    subprocess.Popen([sys.executable, 'helper.py'], stdout=sys.__stdout__, stderr=sys.__stderr__)\n"
+        "    sleep(20)\n"
+        "def test_next():\n"
+        "    assert True\n",
+        encoding="utf-8",
+    )
+    services = create_app(tmp_path / "test.sqlite3", tmp_path).extensions["testing_system"]
+    suite_id = services.catalog.create_suite("Тайм-аут")
+    services.catalog.add_test(suite_id, "Тест с помощником", "test_children.py::test_slow", 5)
+    services.catalog.add_test(suite_id, "Следующий тест", "test_children.py::test_next", 10)
+    run_id = services.runs.enqueue(suite_id)
+    assert services.runner.run_next()
+
+    pid = (tmp_path / "helper.pid").read_text(encoding="ascii")
+    system32 = Path(os.environ["SystemRoot"]) / "System32"
+    processes = subprocess.check_output(
+        [system32 / "tasklist.exe", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"],
+        timeout=5,
+    )
+    if f'"{pid}"'.encode("ascii") in processes:
+        subprocess.run(
+            [system32 / "taskkill.exe", "/F", "/T", "/PID", pid],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5,
+        )
+        pytest.fail("Дочерний процесс теста продолжил работать после тайм-аута")
+
+    run = services.runs.get_run(run_id)
+    assert run.status == RunStatus.FINISHED
+    first, second = [test.result for test in run.tests]
+    assert first.status == ResultStatus.ERROR
+    assert "тайм-аут" in first.details
+    assert second.status == ResultStatus.PASSED
 
 
 def test_real_pytest_skip_and_fixture_failure(tmp_path):

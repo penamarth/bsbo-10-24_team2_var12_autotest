@@ -1,0 +1,93 @@
+@startuml
+title Вариант 12. Сущности и связи
+hide empty members
+skinparam classAttributeIconSize 0
+
+class TestSuite {
+  +id
+  +name
+  +tests : tuple[TestCase, ...]
+}
+
+class TestCase {
+  +id
+  +name
+  +node_id
+  +timeout
+}
+
+class Schedule {
+  +id
+  +suite_id
+  +interval
+  +next_run_at
+  +enabled
+  +next_after(now)
+}
+
+class TestRun {
+  +id
+  +suite_id
+  +suite_name
+  +status : RunStatus
+  +created_at
+  +started_at
+  +finished_at
+  +schedule_id
+  +scheduled_for
+  +error_message
+  +total
+  +completed
+  +tests : tuple[RunTest, ...]
+}
+
+class RunTest {
+  +case_id
+  +name
+  +node_id
+  +timeout
+  +result : TestResult | None
+}
+
+class TestResult {
+  +status : ResultStatus
+  +duration_ms
+  +details
+}
+
+class Report {
+  +run : TestRun
+  +counts
+  +not_run
+}
+
+enum RunStatus {
+  QUEUED
+  RUNNING
+  FINISHED
+  ERROR
+}
+
+enum ResultStatus {
+  PASSED
+  FAILED
+  ERROR
+  SKIPPED
+}
+
+TestSuite "1" *-- "0..*" TestCase : текущий состав
+TestSuite "1" -- "0..1" Schedule
+TestSuite "1" -- "0..*" TestRun
+Schedule "0..1" -- "0..*" TestRun : инициирует
+TestRun "1" *-- "1..*" RunTest : сохранённый состав прогона
+RunTest "1" *-- "0..1" TestResult
+Report "0..*" --> "1" TestRun : описывает
+TestRun ..> RunStatus
+TestResult ..> ResultStatus
+
+note right of TestRun
+  Кратность 1..* описывает состав, сохранённый в SQLite.
+  history() загружает сводки со счётчиками и tests = ().
+  get_run() загружает сохранённые тесты и результаты.
+end note
+@enduml

@@ -1,4 +1,5 @@
 import sqlite3
+from dataclasses import replace
 from uuid import uuid4
 
 from .domain import (
@@ -179,22 +180,26 @@ class SqliteRunRepository:
         )
 
     @staticmethod
-    def summary(row, tests=()):
+    def summary(row):
         fields = dict(row)
         fields["status"] = RunStatus(fields["status"])
-        return TestRun(**fields, tests=tests)
+        return TestRun(**fields)
 
-    def find(self, connection, run_id):
+    def find_summary(self, connection, run_id):
         row = connection.execute(self.summaries + " WHERE id = ?", (run_id,)).fetchone()
         if row is None:
             raise NotFound("Прогон не найден.")
+        return self.summary(row)
+
+    def find(self, connection, run_id):
+        run = self.find_summary(connection, run_id)
         tests = connection.execute(
             """SELECT t.case_id, t.name, t.node_id, t.timeout, r.status, r.duration_ms, r.details
                FROM run_tests AS t LEFT JOIN results AS r USING (run_id, case_id)
                WHERE t.run_id = ? ORDER BY t.position""",
             (run_id,),
         )
-        return self.summary(row, tuple(self.make_test(test) for test in tests))
+        return replace(run, tests=tuple(self.make_test(test) for test in tests))
 
     @staticmethod
     def make_test(row):

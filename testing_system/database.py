@@ -4,6 +4,10 @@ from pathlib import Path
 
 
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS project_binding (
+    id INTEGER PRIMARY KEY CHECK(id = 1),
+    root TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS suites (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL UNIQUE COLLATE NOCASE
@@ -71,11 +75,20 @@ class Database:
         connection.execute("PRAGMA foreign_keys = ON")
         return connection
 
-    def initialize(self):
+    def initialize(self, project_root: Path):
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with closing(self.connect()) as connection:
             connection.execute("PRAGMA journal_mode = WAL")
             connection.executescript(SCHEMA)
+        with self.transaction(write=True) as connection:
+            bound = connection.execute("SELECT root FROM project_binding WHERE id = 1").fetchone()
+            if bound is None:
+                connection.execute("INSERT INTO project_binding VALUES (1, ?)", (str(project_root),))
+            elif Path(bound["root"]) != project_root:
+                raise ValueError(
+                    f"База данных «{self.path}» уже привязана к проекту «{bound['root']}». "
+                    "Для другой папки укажите отдельную базу через --database."
+                )
 
     @contextmanager
     def transaction(self, *, write=False):

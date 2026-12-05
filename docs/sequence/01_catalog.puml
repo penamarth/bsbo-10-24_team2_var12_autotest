@@ -1,51 +1,91 @@
 @startuml
 title UC-01. Управление составом набора
 actor "Тестировщик" as User
-boundary "Веб-интерфейс" as Web
+boundary Flask as Web
 control TestCatalog as Catalog
 participant SqliteSuiteRepository as Repo
 database SQLite as DB
 
+== Создание набора ==
 User -> Web : Ввести название и создать набор
 Web -> Catalog : create_suite(name)
-Catalog -> Repo : create(connection, name)
-Repo -> DB : INSERT suites
-DB --> Repo : идентификатор сохранён
-Repo --> Catalog : suite_id
-Catalog --> Web : suite_id
-Web --> User : Карточка набора
+Catalog -> Catalog : Проверить название
+alt Некорректное название
+  Catalog --> Web : ProjectError
+  Web --> User : HTTP 400
+else Название корректно
+  Catalog -> Repo : create(connection, name)
+  Repo -> DB : INSERT INTO suites
+  alt Название уже занято
+    DB --> Repo : IntegrityError (UNIQUE name)
+    Repo --> Catalog : Conflict
+    Catalog --> Web : Conflict
+    Web --> User : HTTP 409
+  else Запись добавлена
+    DB --> Repo : Запись добавлена
+    Repo --> Catalog : suite_id
+    Catalog --> Web : suite_id
+    Web --> User : HTTP 303 на карточку набора
+  end
+end
+
+== Добавление теста ==
 User -> Web : Ввести имя, идентификатор pytest и тайм-аут
 Web -> Catalog : add_test(suite_id, name, node_id, timeout)
-Catalog -> Catalog : Проверить входные поля и путь
-alt Данные корректны
-  Catalog -> Repo : add(connection, ...)
-  Repo -> DB : Проверить набор и записать тест
-  Repo --> Catalog : case_id
-  Web --> User : Обновлённая карточка
-else Путь, тайм-аут или дубликат теста
-  Catalog --> Web : Ошибка с описанием
-  Web --> User : Сообщение о причине
+Catalog -> Catalog : Проверить поля, путь внутри проекта\nи тайм-аут от 1 до 600 секунд
+alt Ошибка валидации до записи
+  Catalog --> Web : ProjectError
+  Web --> User : HTTP 400
+else Поля корректны
+  Catalog -> Repo : add(connection, suite_id, name, node_id, timeout)
+  Repo -> DB : Проверить, что набор существует
+  DB --> Repo : Набор или пустой результат
+  alt Набор отсутствует
+    Repo --> Catalog : NotFound
+    Catalog --> Web : NotFound
+    Web --> User : HTTP 404
+  else Набор найден
+    Repo -> DB : INSERT INTO cases
+    alt Идентификатор теста уже есть в наборе
+      DB --> Repo : IntegrityError (UNIQUE suite_id, node_id)
+      Repo --> Catalog : Conflict
+      Catalog --> Web : Conflict
+      Web --> User : HTTP 409
+    else Запись добавлена
+      DB --> Repo : Запись добавлена
+      Repo --> Catalog : case_id
+      Catalog --> Web : case_id
+      Web --> User : HTTP 303 на карточку набора
+    end
+  end
 end
+
 == Удаление теста ==
 User -> Web : Нажать «Удалить» в строке теста
 Web -> Catalog : remove_test(suite_id, case_id)
-group Транзакция записи
+group Одна транзакция записи
+  Catalog -> DB : BEGIN IMMEDIATE
   Catalog -> Repo : remove(connection, suite_id, case_id)
-  Repo -> DB : Удалить тест по идентификаторам набора и теста
-  alt Набор и тест найдены
-    opt Удалён последний тест
-      Repo -> DB : Отключить расписание набора
-    end
+  Repo -> DB : Проверить набор и удалить тест по suite_id и case_id
+  DB --> Repo : Число удалённых строк или набор отсутствует
+  alt Тест удалён
+    Repo -> DB : UPDATE schedules SET enabled = 0\nесли в наборе больше нет тестов
+    DB --> Repo : Операция выполнена
     Repo --> Catalog : Удаление выполнено
-    Catalog --> Web : Состав сохранён
-    Web --> User : Обновлённая карточка набора
-  else Набор или тест не найден
+    Catalog -> DB : COMMIT
+  else Набор или тест отсутствует
     Repo --> Catalog : NotFound
-    Catalog --> Web : NotFound
-    Web --> User : Сообщение об ошибке (404)
+    Catalog -> DB : ROLLBACK
   end
 end
+alt Изменения сохранены
+  Catalog --> Web : Удаление выполнено
+  Web --> User : HTTP 303 на карточку набора
+else Набор или тест отсутствует
+  Catalog --> Web : NotFound
+  Web --> User : HTTP 404
+end
 note over Catalog, DB
-  Состав уже созданных прогонов и их результаты сохраняются.
+  Сохранённый состав и результаты прошлых прогонов доступны в истории.
 end note
 @enduml

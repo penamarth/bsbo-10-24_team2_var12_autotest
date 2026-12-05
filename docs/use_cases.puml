@@ -16,6 +16,7 @@ rectangle "Система автоматического тестировани�
   usecase "UC-06\nПосмотреть прогресс и историю" as History
   usecase "UC-07\nПолучить отчёт по прогону" as Report
   usecase "UC-08\nСкачать CSV" as Csv
+  usecase "Сформировать отчёт" as GenerateReport
 }
 User -- Catalog
 User -- Configure
@@ -27,7 +28,9 @@ Executor -- Run
 Manual ..> Queue : <<include>>
 Auto ..> Queue : <<include>>
 Run ..> Save : <<include>>
-Csv ..> Report : <<include>>
+Report -[hidden,norank]down-> Csv
+Report ..> GenerateReport : <<include>>
+Csv ..> GenerateReport : <<include>>
 note bottom of Auto
   Запуск инициируется таймером
   для активного расписания.

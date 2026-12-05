@@ -6,29 +6,65 @@ participant SqliteRunRepository as Runs
 participant PytestExecutor as Adapter
 participant "pytest" as Pytest
 database SQLite as DB
+
+== Проверка очереди и восстановление после падения ==
 Runtime -> Runner : run_next()
 Runner -> Runs : claim_next(connection, now)
-Runs -> DB : Атомарно взять QUEUED и записать RUNNING
-Runs --> Runner : Прогон и сохранённый состав
-loop Каждый запланированный тест
-  Runner -> Runs : renew(connection, run_id, deadline)
-  Runner -> Adapter : execute(test)
-  Adapter -> Pytest : Запустить тест по node_id
-  alt pytest успел закончить
-    Pytest --> Adapter : Выход и JUnit XML
-    Adapter -> Adapter : Разобрать результат
-  else Истёк тайм-аут
-    Adapter -> Pytest : Завершить процесс
-    Adapter -> Adapter : Записать исход ERROR
+group Транзакция проверки очереди
+  opt Есть RUNNING с lease_until ≤ now
+    Runs -> DB : UPDATE просроченных прогонов до ERROR
+    DB --> Runs : Прерванные прогоны отмечены
+    note right of Runs
+      Если процесс упал до finish(), прогон остаётся RUNNING.
+      Следующая проверка очереди после истечения lease_until
+      помечает его как ERROR. Записанные результаты сохранены.
+    end note
   end
-  Adapter --> Runner : TestResult
-  Runner -> Runs : save_result(connection, run_id, case_id, result)
-  Runs -> DB : INSERT results
+  Runs -> DB : SELECT первого прогона со статусом QUEUED
+  DB --> Runs : run_id или пустой результат
+  opt В очереди есть прогон
+    Runs -> DB : UPDATE до RUNNING, установить started_at и lease_until
+    DB --> Runs : Статус записан
+    Runs -> DB : Прочитать сохранённый состав прогона
+    DB --> Runs : Данные прогона и тестов
+  end
 end
-alt Обработаны все тесты
-  Runner -> Runs : finish(..., FINISHED)
-else Исполнитель прервал прогон
-  Runner -> Runs : finish(..., ERROR, message)
+Runs --> Runner : TestRun или None
+alt Очередь пуста
+  Runner --> Runtime : false
+else Прогон взят в работу
+  loop Пока в сохранённом составе есть тесты и нет исключения
+    alt Шаги итерации выполнились
+      Runner -> Runs : renew(connection, run_id, deadline)
+      Runs -> DB : Продлить lease_until
+      DB --> Runs : Срок обновлён
+      Runs --> Runner : Операция выполнена
+      Runner -> Adapter : execute(test)
+      Adapter -> Pytest : Запустить тест по node_id
+      alt pytest завершил тест в срок
+        Pytest --> Adapter : Код выхода и JUnit XML
+        Adapter --> Runner : TestResult с исходом
+      else Тайм-аут одного теста
+        Adapter -> Pytest : Завершить дерево процессов и дождаться выхода pytest
+        Adapter --> Runner : TestResult(ERROR)
+      end
+      Runner -> Runs : save_result(connection, run_id, case_id, result)
+      Runs -> DB : INSERT INTO results
+      DB --> Runs : Результат сохранён
+      Runs --> Runner : Операция выполнена
+      note over Runner : Если в составе есть ещё тест, начинается следующая итерация.
+    else Поймано исключение при продлении срока, выполнении или сохранении
+      Runner -> Runner : Записать исключение в журнал, выйти из цикла
+    end
+  end
+  alt Все тесты обработаны
+    Runner -> Runs : finish(connection, run_id, now, FINISHED)
+  else Исполнитель поймал исключение
+    Runner -> Runs : finish(connection, run_id, now, ERROR, message)
+  end
+  Runs -> DB : Записать итоговый статус, finished_at и сбросить lease_until
+  DB --> Runs : Статус и время окончания записаны
+  Runs --> Runner : Операция выполнена
+  Runner --> Runtime : true
 end
-Runs -> DB : Записать итоговый статус и время
 @enduml

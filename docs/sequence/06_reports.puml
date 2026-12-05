@@ -1,28 +1,44 @@
 @startuml
 title UC-07 и UC-08. Сводка и скачивание отчёта
 actor "Тестировщик" as User
-boundary "Веб-интерфейс" as Web
-control ReportService as Service
+boundary Flask as Web
 control RunService as Runs
+control ReportService as Service
 participant CsvReportExporter as Exporter
 
-User -> Web : Открыть завершённый прогон
-Web -> Service : generate(run_id)
-Service -> Runs : get_run(run_id)
-Runs --> Service : Состав и записанные результаты
-Service -> Service : Подсчитать исходы и NOT_RUN
-Service --> Web : Report
-Web --> User : Сводка и кнопка «Скачать CSV»
-User -> Web : Скачать CSV
+== UC-07. Карточка прогона ==
+User -> Web : GET /runs/<id>
+Web -> Runs : get_run(run_id)
+Runs --> Web : TestRun со статусом, составом и результатами
+alt Статус FINISHED или ERROR
+  Web -> Service : generate(run_id)
+  Service -> Runs : get_run(run_id)
+  Runs --> Service : TestRun с составом и результатами
+  Service -> Service : Подсчитать исходы и NOT_RUN
+  Service --> Web : Report
+  Web --> User : Карточка со сводкой и кнопкой «Скачать CSV»
+else Статус QUEUED или RUNNING
+  Web --> User : Карточка прогресса
+end
+
+== UC-08. Выгрузка CSV ==
+alt Нажата кнопка «Скачать CSV»
+  User -> Web : GET /runs/<id>/report.csv
+else Прямой запрос для активного прогона
+  User -> Web : GET /runs/<id>/report.csv
+end
 Web -> Service : export_csv(run_id)
 Service -> Service : generate(run_id)
-alt Прогон завершён или прерван
+Service -> Runs : get_run(run_id)
+Runs --> Service : TestRun со статусом, составом и результатами
+alt Статус FINISHED или ERROR
+  Service -> Service : Подсчитать исходы и NOT_RUN
   Service -> Exporter : export(report)
   Exporter --> Service : Байты CSV в UTF-8
-  Service --> Web : CSV
-  Web --> User : Скачать файл отчёта
-else Прогон ещё в очереди или выполняется
-  Service --> Web : Отчёт пока недоступен
-  Web --> User : Сообщение об ожидании
+  Service --> Web : Байты CSV
+  Web --> User : HTTP 200, CSV-вложение
+else Статус QUEUED или RUNNING
+  Service --> Web : Conflict
+  Web --> User : HTTP 409, отчёт доступен после завершения
 end
 @enduml

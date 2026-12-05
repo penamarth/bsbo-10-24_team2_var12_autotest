@@ -13,7 +13,7 @@ python -m pip install -r requirements.txt
 python -m testing_system --demo
 ```
 
-Откройте [приложение](http://127.0.0.1:5000). Флаг `--demo` добавляет два набора с примерами оформления заказа. Чтобы запустить тесты другого проекта, передайте `--project /путь/к/проекту`.
+Откройте [приложение](http://127.0.0.1:5000). Флаг `--demo` добавляет два набора с примерами оформления заказа. Чтобы запустить тесты другого проекта, передайте `--project /путь/к/проекту` без флага `--demo`. Для каждой папки выбирается отдельная база в `instance/`. Путь можно указать явно через `--database`. При первом открытии старой базы укажите исходную папку тестов. Приложение запомнит её и откажется открывать эту базу с другим проектом.
 
 ## Компоненты
 
@@ -30,7 +30,8 @@ python -m testing_system --demo
 ## UML и сценарии
 
 - [Общая диаграмма прецедентов](docs/use_cases.svg) · [PlantUML](docs/use_cases.puml)
-- [Диаграмма классов](docs/class_diagram.svg) · [PlantUML](docs/class_diagram.puml)
+- [Диаграмма сущностей и связей](docs/domain_model.svg) · [PlantUML](docs/domain_model.puml)
+- [Диаграмма веб-интерфейса, сервисов и репозиториев](docs/class_diagram.svg) · [PlantUML](docs/class_diagram.puml)
 - [Сценарии UC-01 — UC-08 и сценарий защиты](docs/scenarios.md)
 - [Управление составом набора](docs/sequence/01_catalog.svg)
 - [Ручная постановка прогона в очередь](docs/sequence/02_manual_run.svg)

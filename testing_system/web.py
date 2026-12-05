@@ -27,7 +27,7 @@ def create_app(database_path: Path, project_root: Path, *, executor=None):
     if not project_root.is_dir():
         raise ValueError("Указанная папка проекта не существует.")
     database = Database(Path(database_path))
-    database.initialize()
+    database.initialize(project_root)
     suites = SqliteSuiteRepository()
     runs = SqliteRunRepository()
     catalog = TestCatalog(database, suites, project_root)
@@ -137,7 +137,7 @@ def create_app(database_path: Path, project_root: Path, *, executor=None):
 
     @app.get("/runs/<run_id>/progress")
     def run_progress(run_id):
-        run = run_service.get_run(run_id)
+        run = run_service.get_summary(run_id)
         response = app.json.response({"status": run.status, "completed": run.completed, "total": run.total})
         response.cache_control.no_store = True
         return response

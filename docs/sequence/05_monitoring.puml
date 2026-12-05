@@ -1,28 +1,50 @@
 @startuml
 title UC-06. Просмотр истории и хода выполнения
 actor "Тестировщик" as User
-boundary "Веб-интерфейс" as Web
+boundary "Браузер" as Browser
+boundary Flask as Web
 control RunService as Service
 participant SqliteRunRepository as Runs
 database SQLite as DB
 
-User -> Web : Открыть «История»
+User -> Browser : Открыть «История»
+Browser -> Web : GET /runs
 Web -> Service : history(limit, offset)
 Service -> Runs : history(connection, ...)
-Runs -> DB : Сводки прогонов от новых к старым
-Web --> User : Страница истории
-User -> Web : Выбрать прогон
+Runs -> DB : Прочитать сводки от новых к старым
+DB --> Runs : Статусы и счётчики прогонов
+Runs --> Service : Список TestRun (tests = ())
+Service --> Web : Сводки
+Web --> Browser : HTML истории
+Browser --> User : Страница истории
+
+User -> Browser : Выбрать прогон
+Browser -> Web : GET /runs/<id>
 Web -> Service : get_run(run_id)
 Service -> Runs : find(connection, run_id)
-Runs -> DB : Прогон, тесты и записанные результаты
-Web --> User : Карточка и прогресс
-loop Пока карточка показывает активный прогон
-  Web -> Service : get_run(run_id) для GET /progress
-  Service -> Runs : find(connection, run_id)
-  Runs -> DB : Прочитать статус и результаты
-  Service --> Web : статус, выполнено, всего
-  opt Статус или счётчик изменился
-    Web --> User : Обновлённая карточка
+Runs -> DB : Прочитать прогон, тесты и записанные результаты
+DB --> Runs : Карточка прогона
+Runs --> Service : TestRun с составом
+Service --> Web : TestRun
+Web --> Browser : HTML карточки
+Browser --> User : Карточка и прогресс
+
+loop Пока открытая карточка показывает активный прогон
+  Browser -> Browser : Подождать 1 секунду
+  Browser -> Web : GET /runs/<id>/progress
+  Web -> Service : get_summary(run_id)
+  Service -> Runs : find_summary(connection, run_id)
+  Runs -> DB : Прочитать статус и посчитать тесты и результаты
+  DB --> Runs : Статус и счётчики
+  Runs --> Service : Сводка TestRun (tests = ())
+  Service --> Web : Сводка
+  Web --> Browser : HTTP 200, JSON с status, completed, total
+  opt Изменился status или completed
+    Browser -> Browser : window.location.reload()
+    Browser -> Web : GET /runs/<id>
+    ref over Web, DB : Загрузить карточку заново (UC-06, UC-07)
+    Web --> Browser : Обновлённый HTML карточки
+    Browser --> User : Текущий статус и прогресс
   end
 end
 @enduml

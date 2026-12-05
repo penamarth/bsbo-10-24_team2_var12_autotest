@@ -1,32 +1,74 @@
 @startuml
 title UC-02 и UC-04. Настройка и запуск по расписанию
 actor "Тестировщик" as User
-boundary "Веб-интерфейс" as Web
+boundary Flask as Web
 participant Runtime
 control Scheduler
 control RunService
+participant SqliteSuiteRepository as Suites
 participant SqliteScheduleRepository as Schedules
 participant SqliteRunRepository as Runs
 database SQLite as DB
-User -> Web : Задать интервал и включить расписание
-Web -> Scheduler : configure(suite_id, interval, true)
-Scheduler -> Schedules : configure(connection, ...)
-Schedules -> DB : Сохранить расписание и следующее время
-Scheduler --> Web : Расписание сохранено
-Web --> User : Показать следующий запуск
-loop Пока приложение работает
-  Runtime -> Scheduler : tick(now)
-  group Одна транзакция
-    Scheduler -> Schedules : find_due(connection, now)
-    Schedules -> DB : Активные расписания с next_run_at ≤ now
-    loop Каждое наступившее расписание
-      Scheduler -> RunService : enqueue_in(connection, suite_id, now, schedule)
-      RunService -> Runs : enqueue(connection, suite, now, schedule)
-      Runs -> DB : Найти или создать прогон по расписанию и времени
-      Runs --> Scheduler : run_id через RunService
-      Scheduler -> Schedules : advance(connection, schedule, now)
-      Schedules -> DB : Сохранить ближайшее будущее время
-    end
+
+== UC-02. Настройка расписания ==
+User -> Web : Задать интервал и состояние флажка, сохранить
+Web -> Scheduler : configure(suite_id, interval, enabled)
+Scheduler -> Scheduler : Проверить интервал
+alt Некорректный интервал
+  Scheduler --> Web : ProjectError
+  Web --> User : HTTP 400
+else Интервал корректен
+  Scheduler -> Suites : find(connection, suite_id)
+  Suites -> DB : Прочитать набор и список тестов
+  DB --> Suites : Данные набора
+  Suites --> Scheduler : TestSuite
+  alt Попытка включить расписание для пустого набора
+    Scheduler --> Web : Conflict
+    Web --> User : HTTP 409, добавьте тесты
+  else Расписание можно сохранить
+    Scheduler -> Schedules : configure(connection, suite_id, interval, enabled, now)
+    Schedules -> DB : Сохранить interval, enabled и next_run_at
+    DB --> Schedules : Настройки записаны
+    Schedules --> Scheduler : Операция выполнена
+    Scheduler --> Web : Настройки сохранены
+    Web --> User : HTTP 303 на карточку набора
   end
 end
+
+== UC-04. Автозапуск ==
+Runtime -> Scheduler : tick()
+group Одна транзакция записи на вызов tick()
+  Scheduler -> Schedules : find_due(connection, now)
+  Schedules -> DB : SELECT активных расписаний с next_run_at ≤ now
+  DB --> Schedules : Расписания, срок которых наступил
+  Schedules --> Scheduler : Список расписаний
+  loop Для каждого расписания из списка
+    Scheduler -> RunService : enqueue_in(connection, suite_id, now, schedule)
+    RunService -> Suites : find(connection, suite_id)
+    Suites -> DB : Прочитать набор и список тестов
+    DB --> Suites : Данные набора
+    Suites --> RunService : TestSuite
+    RunService -> Runs : enqueue(connection, suite, now, schedule)
+    Runs -> DB : SELECT id FROM runs по schedule_id и scheduled_for
+    DB --> Runs : run_id или пустой результат
+    alt Прогон на это запланированное время уже есть
+      note right of Runs
+        Повторная проверка той же пары
+        (schedule_id, scheduled_for) использует существующий прогон.
+      end note
+    else Прогона ещё нет
+      Runs -> DB : INSERT INTO runs со статусом QUEUED
+      DB --> Runs : Прогон записан
+      Runs -> DB : INSERT INTO run_tests со снимком состава
+      DB --> Runs : Состав сохранён
+    end
+    Runs --> RunService : run_id
+    RunService --> Scheduler : run_id
+    Scheduler -> Schedules : advance(connection, schedule, now)
+    Schedules -> DB : UPDATE next_run_at до ближайшего будущего срока
+    DB --> Schedules : Следующий срок записан
+    Schedules --> Scheduler : Операция выполнена
+  end
+end
+Scheduler --> Runtime : Число обработанных расписаний
 @enduml

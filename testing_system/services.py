@@ -116,6 +116,10 @@ class RunService:
         with self.database.transaction() as connection:
             return self.runs.find(connection, run_id)
 
+    def get_summary(self, run_id):
+        with self.database.transaction() as connection:
+            return self.runs.find_summary(connection, run_id)
+
     def history(self, suite_id=None, *, limit=100, offset=0):
         with self.database.transaction() as connection:
             return self.runs.history(connection, suite_id, limit, offset)
