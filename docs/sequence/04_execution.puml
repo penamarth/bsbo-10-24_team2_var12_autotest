@@ -1,6 +1,7 @@
 @startuml
 title UC-05. Выполнение прогона и сохранение результатов
 participant Runtime
+participant "Сигнал остановки\n(threading.Event)" as Stop
 control TestRunner as Runner
 participant SqliteRunRepository as Runs
 participant PytestExecutor as Adapter
@@ -8,9 +9,15 @@ participant "pytest" as Pytest
 database SQLite as DB
 
 == Проверка очереди и восстановление после падения ==
-Runtime -> Runner : run_next()
+Runtime -> Runner : run_next(stop_event)
 Runner -> Runs : claim_next(connection, now)
+note over Runner, Runs
+  Производитель — потребитель
+  Ручной запуск и Scheduler ставят прогоны в очередь SQLite.
+  TestRunner получает их через claim_next().
+end note
 group Транзакция проверки очереди
+  note over Runs, DB : Просроченные RUNNING проверяются и без ожидающих QUEUED.
   opt Есть RUNNING с lease_until ≤ now
     Runs -> DB : UPDATE просроченных прогонов до ERROR
     DB --> Runs : Прерванные прогоны отмечены
@@ -33,34 +40,46 @@ Runs --> Runner : TestRun или None
 alt Очередь пуста
   Runner --> Runtime : false
 else Прогон взят в работу
-  loop Пока в сохранённом составе есть тесты и нет исключения
+  loop Пока в составе есть тесты, нет сигнала остановки и нет исключения
     alt Шаги итерации выполнились
       Runner -> Runs : renew(connection, run_id, deadline)
       Runs -> DB : Продлить lease_until
       DB --> Runs : Срок обновлён
       Runs --> Runner : Операция выполнена
-      Runner -> Adapter : execute(test)
+      Runner -> Adapter : execute_cancellable(test, stop_event)
       Adapter -> Pytest : Запустить тест по node_id
-      alt pytest завершил тест в срок
+      alt pytest завершился в срок
         Pytest --> Adapter : Код выхода и JUnit XML
+        opt Ненулевой код при пройденном или пропущенном тесте в JUnit XML
+          Adapter -> Adapter : Преобразовать исход в ERROR,\nдобавить код выхода и диагностический вывод
+        end
         Adapter --> Runner : TestResult с исходом
-      else Тайм-аут одного теста
+      else Тайм-аут теста
         Adapter -> Pytest : Завершить дерево процессов и дождаться выхода pytest
         Adapter --> Runner : TestResult(ERROR)
+      else Штатное закрытие во время pytest
+        Runtime -> Stop : set()
+        note over Runtime : Runtime ждёт завершения фоновых потоков через join().
+        Adapter -> Stop : is_set()
+        Stop --> Adapter : true
+        Adapter -> Pytest : Завершить дерево процессов и дождаться выхода pytest
+        Adapter --> Runner : RunInterrupted, выйти из цикла
       end
-      Runner -> Runs : save_result(connection, run_id, case_id, result)
-      Runs -> DB : INSERT INTO results
-      DB --> Runs : Результат сохранён
-      Runs --> Runner : Операция выполнена
-      note over Runner : Если в составе есть ещё тест, начинается следующая итерация.
+      opt Получен TestResult
+        Runner -> Runs : save_result(connection, run_id, case_id, result)
+        Runs -> DB : INSERT INTO results
+        DB --> Runs : Результат сохранён
+        Runs --> Runner : Операция выполнена
+      end
     else Поймано исключение при продлении срока, выполнении или сохранении
       Runner -> Runner : Записать исключение в журнал, выйти из цикла
     end
   end
   alt Все тесты обработаны
     Runner -> Runs : finish(connection, run_id, now, FINISHED)
-  else Исполнитель поймал исключение
+  else Штатное закрытие прервало прогон или исполнитель поймал исключение
     Runner -> Runs : finish(connection, run_id, now, ERROR, message)
+    note over Runner, Runs : Уже сохранённые результаты остаются в истории.
   end
   Runs -> DB : Записать итоговый статус, finished_at и сбросить lease_until
   DB --> Runs : Статус и время окончания записаны

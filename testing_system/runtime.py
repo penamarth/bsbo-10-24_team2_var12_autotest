@@ -1,4 +1,5 @@
 import logging
+from functools import partial
 from threading import Event, Thread
 
 
@@ -13,8 +14,13 @@ class Runtime:
         self.threads = []
 
     def __enter__(self):
-        for name, task in (("scheduler", self.scheduler.tick), ("runner", self.runner.run_next)):
-            thread = Thread(target=self.loop, args=(task,), name=name, daemon=True)
+        self.stop_event.clear()
+        tasks = (
+            ("scheduler", self.scheduler.tick),
+            ("runner", partial(self.runner.run_next, stop_event=self.stop_event)),
+        )
+        for name, task in tasks:
+            thread = Thread(target=self.loop, args=(name, task), name=name, daemon=True)
             self.threads.append(thread)
             thread.start()
         return self
@@ -22,13 +28,14 @@ class Runtime:
     def __exit__(self, *_):
         self.stop_event.set()
         for thread in self.threads:
-            thread.join(timeout=2)
+            thread.join()
+        self.threads.clear()
 
-    def loop(self, task):
+    def loop(self, name, task):
         while not self.stop_event.is_set():
             try:
                 if task():
                     continue
             except Exception:
-                logger.exception("Сбой фоновой задачи %s", task.__name__)
+                logger.exception("Сбой фоновой задачи %s", name)
             self.stop_event.wait(0.5)

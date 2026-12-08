@@ -58,6 +58,11 @@ group Одна транзакция записи на вызов tick()
       end note
     else Прогона ещё нет
       Runs -> DB : INSERT INTO runs со статусом QUEUED
+      note over Runs, DB
+        Производитель — потребитель
+        Scheduler ставит прогон в очередь SQLite.
+        TestRunner получает его через claim_next() (UC-05).
+      end note
       DB --> Runs : Прогон записан
       Runs -> DB : INSERT INTO run_tests со снимком состава
       DB --> Runs : Состав сохранён

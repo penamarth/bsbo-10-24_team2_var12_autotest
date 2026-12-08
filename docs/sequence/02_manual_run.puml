@@ -7,7 +7,14 @@ participant SqliteSuiteRepository as Suites
 participant SqliteRunRepository as Runs
 database SQLite as DB
 
-User -> Web : Запустить набор
+User -> Web : Открыть карточку набора
+Web --> User : HTTP 200, кнопка «Запустить набор»
+note over User, Web : Для пустого набора кнопка отключена.
+alt Кнопка доступна
+  User -> Web : Нажать «Запустить набор»
+else Прямой запрос с действительным CSRF-токеном
+  User -> Web : POST /suites/<suite_id>/runs
+end
 Web -> Service : enqueue(suite_id)
 group Одна транзакция записи
   Service -> DB : BEGIN IMMEDIATE
@@ -20,6 +27,11 @@ group Одна транзакция записи
   alt В наборе есть тесты
     Service -> Runs : enqueue(connection, suite, now)
     Runs -> DB : INSERT INTO runs со статусом QUEUED
+    note over Runs, DB
+      Производитель — потребитель
+      Ручной запуск ставит прогон в очередь SQLite.
+      TestRunner получает его через claim_next() (UC-05).
+    end note
     DB --> Runs : Прогон записан
     Runs -> DB : INSERT INTO run_tests со снимком состава
     DB --> Runs : Состав сохранён

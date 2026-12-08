@@ -3,9 +3,11 @@ import io
 import logging
 import re
 from pathlib import Path, PurePosixPath
+from threading import Event
 from time import time
 
 from .domain import Conflict, ProjectError, Report, ResultStatus, RunStatus
+from .executor import RunInterrupted
 
 
 logger = logging.getLogger(__name__)
@@ -161,8 +163,10 @@ class TestRunner:
         self.repository = repository
         self.executor = executor
 
-    def run_next(self):
+    def run_next(self, stop_event: Event | None = None):
         with self.database.transaction(write=True) as connection:
+            if stop_event is not None and stop_event.is_set():
+                return False
             run = self.repository.claim_next(connection, time())
         if run is None:
             return False
@@ -170,12 +174,23 @@ class TestRunner:
         status = RunStatus.FINISHED
         error_message = None
         try:
+            supports_stop = stop_event is not None and callable(
+                getattr(type(self.executor), "execute_cancellable", None)
+            )
             for test in run.tests:
                 with self.database.transaction(write=True) as connection:
                     self.repository.renew(connection, run.id, time() + test.timeout + 30)
-                result = self.executor.execute(test)
+                if stop_event is not None and stop_event.is_set():
+                    raise RunInterrupted
+                if supports_stop:
+                    result = self.executor.execute_cancellable(test, stop_event)
+                else:
+                    result = self.executor.execute(test)
                 with self.database.transaction(write=True) as connection:
                     self.repository.save_result(connection, run.id, test.case_id, result)
+        except RunInterrupted:
+            status = RunStatus.ERROR
+            error_message = "Прогон прерван при остановке приложения. Сохранённые результаты доступны в истории."
         except Exception:
             logger.exception("Не удалось завершить прогон %s", run.id)
             status = RunStatus.ERROR

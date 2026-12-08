@@ -22,10 +22,12 @@ RESULT_LABELS = {
 }
 
 
-def create_app(database_path: Path, project_root: Path, *, executor=None):
+def create_app(database_path: Path, project_root: Path, *, executor=None, python: Path | None = None):
     project_root = Path(project_root).resolve()
     if not project_root.is_dir():
         raise ValueError("Указанная папка проекта не существует.")
+    if executor is None:
+        executor = PytestExecutor(project_root, python=python)
     database = Database(Path(database_path))
     database.initialize(project_root)
     suites = SqliteSuiteRepository()
@@ -33,7 +35,7 @@ def create_app(database_path: Path, project_root: Path, *, executor=None):
     catalog = TestCatalog(database, suites, project_root)
     run_service = RunService(database, suites, runs)
     scheduler = Scheduler(database, SqliteScheduleRepository(), suites, run_service)
-    runner = TestRunner(database, runs, executor if executor is not None else PytestExecutor(project_root))
+    runner = TestRunner(database, runs, executor)
     reports = ReportService(run_service, CsvReportExporter())
 
     app = Flask(__name__)

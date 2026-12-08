@@ -19,6 +19,7 @@ def main():
     parser = argparse.ArgumentParser(description="Система автоматического тестирования")
     parser.add_argument("--database", type=Path, help="Путь к SQLite. По умолчанию отдельная база для проекта.")
     parser.add_argument("--project", type=Path, default=Path.cwd(), help="Папка с тестами pytest")
+    parser.add_argument("--python", type=Path, help="Путь к интерпретатору Python проекта для запуска pytest")
     parser.add_argument("--port", type=int, default=5000)
     parser.add_argument("--demo", action="store_true", help="Создать демонстрационные наборы")
     args = parser.parse_args()
@@ -26,7 +27,7 @@ def main():
     project_root = args.project.resolve()
     database_path = args.database if args.database is not None else default_database(project_root)
     try:
-        app = create_app(database_path, project_root)
+        app = create_app(database_path, project_root, python=args.python)
     except ValueError as error:
         parser.error(str(error))
     services = app.extensions["testing_system"]

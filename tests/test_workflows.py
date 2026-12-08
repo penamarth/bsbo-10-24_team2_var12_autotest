@@ -3,15 +3,19 @@ import io
 import os
 import re
 import subprocess
+import sys
+import venv
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from time import time
+from threading import Event
+from time import monotonic, sleep, time
 
 import pytest
 
-from testing_system.__main__ import default_database
+from testing_system.__main__ import default_database, main
 from testing_system.domain import Conflict, ResultStatus, RunStatus, TestResult as CaseResult
 from testing_system.executor import PytestExecutor
+from testing_system.runtime import Runtime
 from testing_system.web import create_app
 
 
@@ -280,7 +284,7 @@ def test_windows_timeout_stops_children_and_continues_run(tmp_path, monkeypatch)
     services.catalog.add_test(suite_id, "Тест с помощником", "test_children.py::test_slow", 5)
     services.catalog.add_test(suite_id, "Следующий тест", "test_children.py::test_next", 10)
     run_id = services.runs.enqueue(suite_id)
-    assert services.runner.run_next()
+    assert services.runner.run_next(Event())
 
     pid = (tmp_path / "helper.pid").read_text(encoding="ascii")
     system32 = Path(os.environ["SystemRoot"]) / "System32"
@@ -319,3 +323,197 @@ def test_real_pytest_skip_and_fixture_failure(tmp_path):
     assert services.runner.run_next()
     run = services.runs.get_run(run_id)
     assert [test.result.status for test in run.tests] == [ResultStatus.SKIPPED, ResultStatus.ERROR]
+
+
+def test_nonzero_pytest_exit_with_green_junit_is_error(tmp_path, monkeypatch):
+    monkeypatch.setenv("PYTEST_DISABLE_PLUGIN_AUTOLOAD", "1")
+    (tmp_path / "conftest.py").write_text(
+        "def pytest_sessionfinish(session, exitstatus):\n"
+        "    if exitstatus == 0:\n"
+        "        print('diagnostic from session hook')\n"
+        "        session.exitstatus = 1\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "test_green.py").write_text("def test_case():\n    pass\n", encoding="utf-8")
+    services = create_app(tmp_path / "test.sqlite3", tmp_path).extensions["testing_system"]
+    suite_id = services.catalog.create_suite("Код выхода pytest")
+    services.catalog.add_test(suite_id, "Зелёный JUnit", "test_green.py::test_case", 10)
+    run_id = services.runs.enqueue(suite_id)
+
+    assert services.runner.run_next()
+    run = services.runs.get_run(run_id)
+    assert run.status == RunStatus.FINISHED
+    result = run.tests[0].result
+    assert result.status == ResultStatus.ERROR
+    assert "кодом 1" in result.details
+    assert "diagnostic from session hook" in result.details
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Проверяет завершение дерева процессов Windows")
+def test_runtime_shutdown_stops_active_tree_and_preserves_results(tmp_path, monkeypatch):
+    monkeypatch.setenv("PYTEST_DISABLE_PLUGIN_AUTOLOAD", "1")
+    (tmp_path / "helper.py").write_text(
+        "import os\n"
+        "from pathlib import Path\n"
+        "from time import sleep\n"
+        "pid_file = Path('helper.pid.tmp')\n"
+        "pid_file.write_text(str(os.getpid()), encoding='ascii')\n"
+        "pid_file.rename('helper.pid')\n"
+        "sleep(60)\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "test_shutdown.py").write_text(
+        "import os, subprocess, sys\n"
+        "from pathlib import Path\n"
+        "from time import sleep\n"
+        "def test_first():\n"
+        "    pass\n"
+        "def test_active():\n"
+        "    Path('pytest.pid').write_text(str(os.getpid()), encoding='ascii')\n"
+        "    subprocess.Popen([sys.executable, 'helper.py'])\n"
+        "    sleep(60)\n"
+        "def test_next():\n"
+        "    Path('unexpected').touch()\n",
+        encoding="utf-8",
+    )
+    services = create_app(tmp_path / "test.sqlite3", tmp_path).extensions["testing_system"]
+    suite_id = services.catalog.create_suite("Остановка приложения")
+    for node in ("test_first", "test_active", "test_next"):
+        services.catalog.add_test(suite_id, node, f"test_shutdown.py::{node}", 60)
+    run_id = services.runs.enqueue(suite_id)
+    queued_id = services.runs.enqueue(suite_id)
+    system32 = Path(os.environ["SystemRoot"]) / "System32"
+
+    with Runtime(services.scheduler, services.runner) as runtime:
+        threads = tuple(runtime.threads)
+        helper_pid = tmp_path / "helper.pid"
+        deadline = monotonic() + 10
+        while not helper_pid.exists() and monotonic() < deadline:
+            sleep(0.05)
+        assert helper_pid.exists()
+        assert services.runs.get_run(run_id).status == RunStatus.RUNNING
+
+    assert not any(thread.is_alive() for thread in threads)
+    assert services.runs.get_run(queued_id).status == RunStatus.QUEUED
+    assert not (tmp_path / "unexpected").exists()
+    run = services.runs.get_run(run_id)
+    assert run.status == RunStatus.ERROR
+    assert "остановке приложения" in run.error_message
+    assert run.tests[0].result.status == ResultStatus.PASSED
+    assert run.tests[1].result is None
+    assert run.tests[2].result is None
+
+    for filename in ("helper.pid", "pytest.pid"):
+        pid = (tmp_path / filename).read_text(encoding="ascii")
+        processes = subprocess.check_output(
+            [system32 / "tasklist.exe", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"],
+            timeout=5,
+        )
+        if f'"{pid}"'.encode("ascii") in processes:
+            subprocess.run(
+                [system32 / "taskkill.exe", "/F", "/T", "/PID", pid],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5,
+            )
+            pytest.fail(f"Процесс из {filename} продолжил работать после остановки приложения")
+
+
+def test_stop_during_pytest_launch_reaps_process(tmp_path, monkeypatch):
+    stop_event = Event()
+    launch = subprocess.Popen
+    processes = []
+
+    def launch_and_stop(*args, **kwargs):
+        process = launch(*args, **kwargs)
+        if args[0][1:3] == ("-m", "pytest"):
+            processes.append(process)
+            stop_event.set()
+        return process
+
+    (tmp_path / "test_launch.py").write_text(
+        "from time import sleep\ndef test_case():\n    sleep(60)\n", encoding="utf-8"
+    )
+    services = create_app(tmp_path / "test.sqlite3", tmp_path).extensions["testing_system"]
+    suite_id = services.catalog.create_suite("Остановка при запуске")
+    services.catalog.add_test(suite_id, "Тест", "test_launch.py::test_case", 60)
+    run_id = services.runs.enqueue(suite_id)
+    monkeypatch.setattr(subprocess, "Popen", launch_and_stop)
+
+    assert services.runner.run_next(stop_event)
+    assert len(processes) == 1
+    assert processes[0].poll() is not None
+    assert services.runs.get_run(run_id).status == RunStatus.ERROR
+    next_run = services.runs.enqueue(suite_id)
+    assert not services.runner.run_next(stop_event)
+    assert services.runs.get_run(next_run).status == RunStatus.QUEUED
+
+
+def test_cli_runs_pytest_with_explicit_project_python(tmp_path, monkeypatch):
+    from flask import Flask
+
+    monkeypatch.setenv("PYTEST_DISABLE_PLUGIN_AUTOLOAD", "1")
+    project = tmp_path / "external"
+    project.mkdir()
+    environment = project / ".venv"
+    venv.EnvBuilder(symlinks=os.name != "nt").create(environment)
+    python = environment / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    site_packages = Path(subprocess.check_output(
+        [python, "-c", "import sysconfig; print(sysconfig.get_path('purelib'))"], text=True
+    ).strip())
+    # Reuse the installed pytest without installing anything from the network.
+    (site_packages / "pytest-for-regression.pth").write_text(
+        str(Path(pytest.__file__).resolve().parents[1]) + "\n", encoding="utf-8"
+    )
+    (site_packages / "external_project_dependency.py").write_text("VALUE = 42\n", encoding="utf-8")
+    (project / "test_external.py").write_text(
+        "import external_project_dependency\n"
+        "def test_case():\n"
+        "    assert external_project_dependency.VALUE == 42\n",
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys, "argv", [
+        "testing_system", "--project", "external", "--database", "cli.sqlite3",
+        "--python", str(python.relative_to(tmp_path)),
+    ])
+
+    def exercise_app(app, **_):
+        services = app.extensions["testing_system"]
+        suite_id = services.catalog.create_suite("Внешний проект")
+        services.catalog.add_test(suite_id, "Импорт зависимости", "test_external.py::test_case", 10)
+        run_id = services.runs.enqueue(suite_id)
+        deadline = monotonic() + 10
+        run = services.runs.get_run(run_id)
+        while not run.status.terminal and monotonic() < deadline:
+            sleep(0.05)
+            run = services.runs.get_run(run_id)
+        assert run.status == RunStatus.FINISHED
+        assert run.tests[0].result.status == ResultStatus.PASSED, run.tests[0].result.details
+
+    monkeypatch.setattr(Flask, "run", exercise_app)
+    main()
+
+
+def test_execute_only_strategy_keeps_completed_result_when_stopping(tmp_path):
+    stop_event = Event()
+
+    class Executor:
+        def execute(self, test):
+            assert test.name == "Первый"
+            stop_event.set()
+            return CaseResult(ResultStatus.PASSED, 0, "")
+
+    (tmp_path / "test_custom.py").touch()
+    services = create_app(
+        tmp_path / "test.sqlite3", tmp_path, executor=Executor()
+    ).extensions["testing_system"]
+    suite_id = services.catalog.create_suite("Подменный исполнитель")
+    services.catalog.add_test(suite_id, "Первый", "test_custom.py::test_first", 10)
+    services.catalog.add_test(suite_id, "Второй", "test_custom.py::test_second", 10)
+    run_id = services.runs.enqueue(suite_id)
+
+    assert services.runner.run_next(stop_event)
+    run = services.runs.get_run(run_id)
+    assert run.status == RunStatus.ERROR
+    assert "остановке приложения" in run.error_message
+    assert run.tests[0].result.status == ResultStatus.PASSED
+    assert run.tests[1].result is None

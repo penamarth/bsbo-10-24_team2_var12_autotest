@@ -31,6 +31,10 @@ Run ..> Save : <<include>>
 Report -[hidden,norank]down-> Csv
 Report ..> GenerateReport : <<include>>
 Csv ..> GenerateReport : <<include>>
+note bottom of Manual
+  Пустой набор: кнопка отключена,
+  прямой POST возвращает HTTP 409.
+end note
 note bottom of Auto
   Запуск инициируется таймером
   для активного расписания.

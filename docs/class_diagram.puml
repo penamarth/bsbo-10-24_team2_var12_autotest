@@ -3,11 +3,11 @@ title Вариант 12. Веб-интерфейс, сервисы и репоз
 hide empty members
 skinparam classAttributeIconSize 0
 
-class "create_app() / маршруты Flask" as Web <<Веб-интерфейс>>
+class "create_app() / маршруты Flask" as Web <<Фабрика приложения>>
 class Runtime {
   +__enter__()
   +__exit__()
-  +loop(task)
+  +loop(name, task)
 }
 class Database {
   +initialize(project_root)
@@ -34,8 +34,8 @@ package "Сервисы" {
     +get_schedule(suite_id)
     +tick(now)
   }
-  class TestRunner {
-    +run_next() : bool
+  class TestRunner <<Контекст стратегии>> {
+    +run_next(stop_event=None) : bool
   }
   class ReportService {
     +generate(run_id) : Report
@@ -43,7 +43,7 @@ package "Сервисы" {
   }
 }
 
-package "Репозитории SQLite" {
+package "SQLite · Репозитории" {
   class SqliteSuiteRepository {
     +create(connection, name)
     +add(connection, suite_id, name, node_id, timeout)
@@ -69,23 +69,25 @@ package "Репозитории SQLite" {
   }
 }
 
-interface TestExecutor {
+interface TestExecutor <<Интерфейс стратегии>> {
   +execute(test : RunTest) : TestResult
 }
-class PytestExecutor {
+class PytestExecutor <<Конкретная стратегия, адаптер>> {
   +execute(test : RunTest) : TestResult
+  +execute_cancellable(test, stop_event) : TestResult
 }
 class "pytest" as Pytest <<Внешний процесс>>
 class CsvReportExporter {
   +export(report) : bytes
 }
 
-Web --> TestCatalog
+Web --> TestCatalog : собирает сервисы
 Web --> Scheduler
 Web --> RunService
 Web --> ReportService
+Web --> TestRunner : передаёт экземпляр стратегии
 Runtime --> Scheduler : вызывает tick()
-Runtime --> TestRunner : вызывает run_next()
+Runtime --> TestRunner : вызывает run_next(stop_event)
 TestCatalog --> Database
 Scheduler --> Database
 RunService --> Database
@@ -97,9 +99,9 @@ Scheduler --> RunService
 RunService --> SqliteSuiteRepository
 RunService --> SqliteRunRepository
 TestRunner --> SqliteRunRepository
-TestRunner --> TestExecutor
+TestRunner --> TestExecutor : выполняет тест через стратегию
 PytestExecutor ..|> TestExecutor
-PytestExecutor --> Pytest
+PytestExecutor --> Pytest : код выхода и JUnit XML\nпреобразует в TestResult
 ReportService --> RunService
 ReportService --> CsvReportExporter
 @enduml
