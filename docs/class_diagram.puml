@@ -43,7 +43,7 @@ package "Сервисы" {
   }
 }
 
-package "SQLite · Репозитории" {
+package "SQLite" <<Репозиторий>> {
   class SqliteSuiteRepository {
     +create(connection, name)
     +add(connection, suite_id, name, node_id, timeout)
@@ -69,10 +69,10 @@ package "SQLite · Репозитории" {
   }
 }
 
-interface TestExecutor <<Интерфейс стратегии>> {
+interface TestExecutor <<Стратегия>> {
   +execute(test : RunTest) : TestResult
 }
-class PytestExecutor <<Конкретная стратегия, адаптер>> {
+class PytestExecutor <<Адаптер>> {
   +execute(test : RunTest) : TestResult
   +execute_cancellable(test, stop_event) : TestResult
 }
@@ -100,8 +100,14 @@ RunService --> SqliteSuiteRepository
 RunService --> SqliteRunRepository
 TestRunner --> SqliteRunRepository
 TestRunner --> TestExecutor : выполняет тест через стратегию
-PytestExecutor ..|> TestExecutor
+PytestExecutor ..|> TestExecutor : конкретная стратегия
 PytestExecutor --> Pytest : код выхода и JUnit XML\nпреобразует в TestResult
 ReportService --> RunService
 ReportService --> CsvReportExporter
+
+note bottom of SqliteRunRepository
+  «Производитель — потребитель»
+  RunService и Scheduler ставят прогоны в очередь SQLite.
+  TestRunner забирает их через claim_next().
+end note
 @enduml
