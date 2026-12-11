@@ -4,7 +4,7 @@ allowmixing
 hide empty members
 skinparam classAttributeIconSize 0
 skinparam nodesep 52
-skinparam ranksep 48
+skinparam ranksep 43
 
 rectangle "main()" as Main
 package "web.py" as Web {
@@ -183,20 +183,22 @@ package "Сущности и связи" as Domain {
   TestSuite "1" -right- "0..*" TestRun
   Schedule "0..1" -up- "0..*" TestRun : источник автозапуска
   TestRun "1" *-right-> "1..*" RunTest : снимок в SQLite\nчерез RunService
-  RunTest "1" *-down-> "0..1" TestResult
+  RunTest "1" *-right-> "0..1" TestResult
   Report "0..*" -up-> "1" TestRun : описывает
   TestRun ..down.> RunStatus
   TestResult ..down.> ResultStatus
 }
 
 ' Невидимые связи задают порядок блоков.
+TestCatalog -[hidden]right- Scheduler
+Scheduler -[hidden]right- RunService
+RunService -[hidden]right- ReportService
+ReportService -[hidden]right- TestRunner
+SqliteSuiteRepository -[hidden]right- SqliteScheduleRepository
+SqliteScheduleRepository -[hidden]right- SqliteRunRepository
+Database -[hidden]right- AppFactory
 AppFactory -[hidden]right- Routes
-Routes -[hidden]right-> Runtime
-ReportService -[hidden]right-> TestCatalog
-TestCatalog -[hidden]right-> Scheduler
-RunService -[hidden]right-> TestRunner
-SqliteSuiteRepository -[hidden]right-> SqliteScheduleRepository
-SqliteScheduleRepository -[hidden]right-> SqliteRunRepository
+Routes -[hidden]right- Runtime
 
 Main ..down.> AppFactory : вызывает
 Main -[norank,dashed]-> Runtime : запускает
