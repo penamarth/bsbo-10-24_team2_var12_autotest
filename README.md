@@ -39,8 +39,7 @@ python -m testing_system --project "$project" --python "$project/.venv/Scripts/p
 ## UML и сценарии
 
 - [Общая диаграмма прецедентов](docs/use_cases.svg) · [PlantUML](docs/use_cases.puml)
-- [Диаграмма сущностей и связей](docs/domain_model.svg) · [PlantUML](docs/domain_model.puml)
-- [Диаграмма веб-интерфейса, сервисов и репозиториев](docs/class_diagram.svg) · [PlantUML](docs/class_diagram.puml)
+- [Диаграмма классов, сущностей и связей](docs/class_diagram.svg) · [PlantUML](docs/class_diagram.puml)
 - [Сценарии UC-01 — UC-08 и сценарий защиты](docs/scenarios.md)
 - [Управление составом набора](docs/sequence/01_catalog.svg)
 - [Ручная постановка прогона в очередь](docs/sequence/02_manual_run.svg)

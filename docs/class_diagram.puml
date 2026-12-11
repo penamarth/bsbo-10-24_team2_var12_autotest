@@ -1,113 +1,241 @@
 @startuml
-title Вариант 12. Веб-интерфейс, сервисы и репозитории
+title Вариант 12. Диаграмма классов
+allowmixing
 hide empty members
 skinparam classAttributeIconSize 0
+skinparam nodesep 52
+skinparam ranksep 48
 
-class "create_app() / маршруты Flask" as Web <<Фабрика приложения>>
+rectangle "main()" as Main
+package "web.py" as Web {
+  rectangle "«Фабрика приложения»\ncreate_app() : Flask" as AppFactory
+  rectangle "HTTP-обработчики Flask" as Routes
+}
 class Runtime {
-  +__enter__()
-  +__exit__()
+  +__enter__() : Runtime
+  +__exit__(*_) : None
   +loop(name, task)
 }
 class Database {
-  +initialize(project_root)
-  +transaction(write)
+  +initialize(project_root : Path)
+  +connect() : sqlite3.Connection
+  +transaction(*, write=False)
 }
 
-package "Сервисы" {
+package "Сервисы" as Services {
   class TestCatalog {
-    +create_suite(name)
-    +add_test(suite_id, name, node_id, timeout)
+    +create_suite(name) : str
+    +add_test(suite_id, name, node_id, timeout) : str
     +remove_test(suite_id, case_id)
-    +list_suites()
-    +get_suite(suite_id)
+    +validate_node_id(raw) : str
+    +list_suites() : list[sqlite3.Row]
+    +get_suite(suite_id) : TestSuite
+    +seed_demo() : str
+    +seed_order_checks() : str
+    --
+    При заполнении демонабора читает SQLite напрямую
   }
   class RunService {
-    +enqueue(suite_id)
-    +enqueue_in(connection, suite_id, now, schedule)
-    +get_run(run_id)
-    +get_summary(run_id)
-    +history(suite_id, limit, offset)
+    +enqueue(suite_id) : str
+    +enqueue_in(connection, suite_id, now, schedule=None) : str
+    +get_run(run_id) : TestRun
+    +get_summary(run_id) : TestRun {tests = ()}
+    +history(suite_id=None, *, limit=100, offset=0) : list[TestRun]
+    --
+    {enqueue_in() требует непустой набор}
+    {объекты из history() имеют tests = ()}
   }
   class Scheduler {
-    +configure(suite_id, interval, enabled, now)
-    +get_schedule(suite_id)
-    +tick(now)
+    +configure(suite_id, interval, enabled, now=None)
+    +get_schedule(suite_id) : Schedule | None
+    +tick(now=None) : int
   }
   class TestRunner <<Контекст стратегии>> {
-    +run_next(stop_event=None) : bool
+    +run_next(stop_event : Event | None = None) : bool
+    --
+    При переданном stop_event вызывает
+    execute_cancellable(), если метод доступен
   }
   class ReportService {
-    +generate(run_id) : Report
+    +generate(run_id) : Report {status.terminal}
     +export_csv(run_id) : bytes
   }
 }
 
-package "SQLite" <<Репозиторий>> {
+package "Репозиторий · SQLite" as Storage {
   class SqliteSuiteRepository {
-    +create(connection, name)
-    +add(connection, suite_id, name, node_id, timeout)
+    +create(connection, name) : str
+    +add(connection, suite_id, name, node_id, timeout) : str
     +remove(connection, suite_id, case_id)
-    +find(connection, suite_id)
-    +list(connection)
+    +find(connection, suite_id) : TestSuite
+    +list(connection) : list[sqlite3.Row]
+    --
+    При удалении последнего теста remove()
+    отключает расписание в той же транзакции
   }
   class SqliteScheduleRepository {
     +configure(connection, suite_id, interval, enabled, now)
-    +find_by_suite(connection, suite_id)
-    +find_due(connection, now)
+    +find_by_suite(connection, suite_id) : Schedule | None
+    +find_due(connection, now) : list[Schedule]
     +advance(connection, schedule, now)
   }
-  class SqliteRunRepository {
-    +enqueue(connection, suite, now, schedule)
-    +claim_next(connection, now)
+  class SqliteRunRepository <<Очередь · Производитель — потребитель>> {
+    +enqueue(connection, suite, now, schedule=None) : str
+    +claim_next(connection, now) : TestRun | None
     +renew(connection, run_id, deadline)
     +save_result(connection, run_id, case_id, result)
-    +finish(connection, run_id, now, status, error_message)
-    +find(connection, run_id)
-    +find_summary(connection, run_id)
-    +history(connection, suite_id, limit, offset)
+    +finish(connection, run_id, now, status, error_message=None)
+    +find(connection, run_id) : TestRun
+    +find_summary(connection, run_id) : TestRun
+    +history(connection, suite_id=None, limit=100, offset=0) : list[TestRun]
   }
 }
 
 interface TestExecutor <<Стратегия>> {
   +execute(test : RunTest) : TestResult
 }
-class PytestExecutor <<Адаптер>> {
+class PytestExecutor <<Адаптер, конкретная стратегия>> {
   +execute(test : RunTest) : TestResult
-  +execute_cancellable(test, stop_event) : TestResult
+  +execute_cancellable(test : RunTest, stop_event : Event | None) : TestResult
 }
-class "pytest" as Pytest <<Внешний процесс>>
+rectangle "«Внешний процесс»\npython -m pytest" as Pytest
 class CsvReportExporter {
-  +export(report) : bytes
+  +export(report : Report) : bytes
 }
 
-Web --> TestCatalog : собирает сервисы
-Web --> Scheduler
-Web --> RunService
-Web --> ReportService
-Web --> TestRunner : передаёт экземпляр стратегии
-Runtime --> Scheduler : вызывает tick()
-Runtime --> TestRunner : вызывает run_next(stop_event)
-TestCatalog --> Database
-Scheduler --> Database
-RunService --> Database
-TestRunner --> Database
-TestCatalog --> SqliteSuiteRepository
-Scheduler --> SqliteScheduleRepository
-Scheduler --> SqliteSuiteRepository
-Scheduler --> RunService
-RunService --> SqliteSuiteRepository
-RunService --> SqliteRunRepository
-TestRunner --> SqliteRunRepository
-TestRunner --> TestExecutor : выполняет тест через стратегию
-PytestExecutor ..|> TestExecutor : конкретная стратегия
-PytestExecutor --> Pytest : код выхода и JUnit XML\nпреобразует в TestResult
-ReportService --> RunService
-ReportService --> CsvReportExporter
+package "Сущности и связи" as Domain {
+  class TestSuite {
+    +id : str
+    +name : str
+    +tests : tuple[TestCase, ...]
+  }
 
-note bottom of SqliteRunRepository
-  «Производитель — потребитель»
-  RunService и Scheduler ставят прогоны в очередь SQLite.
-  TestRunner забирает их через claim_next().
-end note
+  class TestCase {
+    +id : str
+    +name : str
+    +node_id : str
+    +timeout : int
+  }
+
+  class Schedule {
+    +id : str
+    +suite_id : str
+    +interval : int
+    +next_run_at : float
+    +enabled : bool
+    +next_after(now : float) : float
+  }
+
+  class TestRun {
+    +id : str
+    +suite_id : str
+    +suite_name : str
+    +status : RunStatus
+    +created_at : float
+    +started_at : float | None
+    +finished_at : float | None
+    +schedule_id : str | None
+    +scheduled_for : float | None
+    +error_message : str | None
+    +total : int
+    +completed : int
+    +tests : tuple[RunTest, ...] = ()
+  }
+
+  class RunTest {
+    +case_id : str
+    +name : str
+    +node_id : str
+    +timeout : int
+    +result : TestResult | None
+  }
+
+  class TestResult {
+    +status : ResultStatus
+    +duration_ms : int
+    +details : str
+  }
+
+  class Report <<Вычисляемая сводка>> {
+    +run : TestRun
+    +counts : dict[ResultStatus, int]
+    +not_run : int
+  }
+
+  enum RunStatus {
+    QUEUED
+    RUNNING
+    FINISHED
+    ERROR
+    --
+    +terminal : bool {FINISHED или ERROR}
+  }
+
+  enum ResultStatus {
+    PASSED
+    FAILED
+    ERROR
+    SKIPPED
+  }
+
+  TestSuite "1" *-left- "0..*" TestCase
+  TestSuite "1" -down- "0..1" Schedule
+  TestSuite "1" -right- "0..*" TestRun
+  Schedule "0..1" -up- "0..*" TestRun : источник автозапуска
+  TestRun "1" *-right-> "1..*" RunTest : снимок в SQLite\nчерез RunService
+  RunTest "1" *-down-> "0..1" TestResult
+  Report "0..*" -up-> "1" TestRun : описывает
+  TestRun ..down.> RunStatus
+  TestResult ..down.> ResultStatus
+}
+
+' Невидимые связи задают порядок блоков.
+AppFactory -[hidden]right- Routes
+Routes -[hidden]right-> Runtime
+ReportService -[hidden]right-> TestCatalog
+TestCatalog -[hidden]right-> Scheduler
+RunService -[hidden]right-> TestRunner
+SqliteSuiteRepository -[hidden]right-> SqliteScheduleRepository
+SqliteScheduleRepository -[hidden]right-> SqliteRunRepository
+
+Main ..down.> AppFactory : вызывает
+Main -[norank,dashed]-> Runtime : запускает
+AppFactory ..right.> Routes : регистрирует
+AppFactory -[norank,dashed,#64748B]-> Services : создаёт пять сервисов
+AppFactory -[norank,dashed,#64748B]-> Storage : создаёт три репозитория
+AppFactory -[norank,dashed,#64748B]-> Database : создаёт и инициализирует
+AppFactory -[norank,dashed,#64748B]-> PytestExecutor : создаёт по умолчанию
+AppFactory -[norank,dashed,#64748B]-> CsvReportExporter : создаёт
+Routes ..down.> TestCatalog
+Routes ..down.> Scheduler
+Routes ..down.> RunService
+Routes ..down.> ReportService
+
+Runtime -down-> Scheduler : tick()
+Runtime -down-> TestRunner : run_next(stop_event)
+
+TestCatalog -[#12677D]down-> Database : transaction()
+Scheduler -[#12677D]down-> Database
+RunService -[#12677D]down-> Database
+TestRunner -[#12677D]down-> Database
+
+Scheduler -right-> RunService : enqueue_in()
+TestCatalog -down-> SqliteSuiteRepository
+Scheduler -down-> SqliteScheduleRepository
+Scheduler -down-> SqliteSuiteRepository : find()
+RunService -down-> SqliteSuiteRepository : find()
+RunService -down-> SqliteRunRepository : enqueue()\nfind(), find_summary(), history()
+TestRunner -down-> SqliteRunRepository : claim_next(), renew()\nsave_result(), finish()
+ReportService -[norank]-> RunService : get_run()
+ReportService -down-> CsvReportExporter : export()
+ReportService ..down.> Report : создаёт
+CsvReportExporter ..down.> Report : читает
+
+TestRunner -down-> TestExecutor : execute()
+PytestExecutor .up.|> TestExecutor
+PytestExecutor ..right.> Pytest : запускает
+PytestExecutor ..down.> TestResult : формирует результат
+SqliteSuiteRepository ..down.> TestSuite : собирает с TestCase
+SqliteScheduleRepository ..down.> Schedule
+SqliteRunRepository ..down.> TestRun : find() загружает состав\nи результаты
 @enduml
