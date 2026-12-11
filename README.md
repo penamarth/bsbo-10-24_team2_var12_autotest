@@ -42,11 +42,11 @@ python -m testing_system --project "$project" --python "$project/.venv/Scripts/p
 - [Диаграмма классов, сущностей и связей](docs/class_diagram.svg) · [PlantUML](docs/class_diagram.puml)
 - [Сценарии UC-01 — UC-08 и сценарий защиты](docs/scenarios.md)
 - [Управление составом набора](docs/sequence/01_catalog.svg)
-- [Ручная постановка прогона в очередь](docs/sequence/02_manual_run.svg)
-- [Настройка расписания и автозапуск](docs/sequence/03_schedule.svg)
-- [Выполнение и сохранение результатов](docs/sequence/04_execution.svg)
-- [История и просмотр прогресса](docs/sequence/05_monitoring.svg)
-- [Сводка и выгрузка CSV](docs/sequence/06_reports.svg)
+- [Настройка расписания и автозапуск](docs/sequence/02_04_schedule.svg)
+- [Ручная постановка прогона в очередь](docs/sequence/03_manual_run.svg)
+- [Выполнение и сохранение результатов](docs/sequence/05_execution.svg)
+- [История и просмотр прогресса](docs/sequence/06_monitoring.svg)
+- [Сводка и выгрузка CSV](docs/sequence/07_08_reports.svg)
 
 
 ## Проверка
