@@ -190,11 +190,11 @@ class TestRunner:
                     self.repository.save_result(connection, run.id, test.case_id, result)
         except RunInterrupted:
             status = RunStatus.ERROR
-            error_message = "Прогон прерван при остановке приложения. Сохранённые результаты доступны в истории."
+            error_message = "Тестирование прервано при остановке приложения. Сохранённые результаты доступны в истории."
         except Exception:
-            logger.exception("Не удалось завершить прогон %s", run.id)
+            logger.exception("Не удалось завершить тестирование %s", run.id)
             status = RunStatus.ERROR
-            error_message = "Исполнитель прервал прогон. Сохранённые результаты доступны в истории."
+            error_message = "Исполнитель прервал тестирование. Сохранённые результаты доступны в истории."
         with self.database.transaction(write=True) as connection:
             self.repository.finish(connection, run.id, time(), status, error_message)
         return True
@@ -208,7 +208,7 @@ class ReportService:
     def generate(self, run_id):
         run = self.run_service.get_run(run_id)
         if not run.status.terminal:
-            raise Conflict("Отчёт станет доступен после завершения прогона.")
+            raise Conflict("Отчёт станет доступен после завершения тестирования.")
         counts = dict.fromkeys(ResultStatus, 0)
         for test in run.tests:
             if test.result is not None:

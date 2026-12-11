@@ -4,12 +4,12 @@
 
 ## Запуск
 
-Нужен Python 3.11 или новее. Команды для Bash на Windows выполняются из корня репозитория.
+Нужны Python 3.11 или новее и `uv`. Выполните команды в Git Bash из корня репозитория.
 
 ```bash
-python -m venv .venv
+python -m venv --without-pip .venv
 source .venv/Scripts/activate
-python -m pip install -r requirements.txt
+uv pip install --python .venv/Scripts/python.exe -r requirements.txt
 python -m testing_system --demo
 ```
 
@@ -26,7 +26,7 @@ python -m testing_system --project "$project" --python "$project/.venv/Scripts/p
 
 ## Кто что делал
 
-| Участник по плану | Классы | Что делал |
+| Участник по плану | Компоненты | Что делал |
 |---|---|---|
 | Гоша | `TestCatalog` | Наборы, тесты, проверка идентификаторов и настроек |
 | Полина | `Scheduler` | Настройка интервала, автозапуск и переход к следующему сроку |

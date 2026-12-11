@@ -17,7 +17,7 @@ RUN_LABELS = {
     "QUEUED": "В очереди", "RUNNING": "Выполняется", "FINISHED": "Завершён", "ERROR": "Прерван",
 }
 RESULT_LABELS = {
-    "PASSED": "Пройден", "FAILED": "Проверка упала", "ERROR": "Ошибка",
+    "PASSED": "Пройден", "FAILED": "Не пройден", "ERROR": "Ошибка",
     "SKIPPED": "Пропущен", "NOT_RUN": "Не запущен",
 }
 
@@ -73,6 +73,10 @@ def create_app(database_path: Path, project_root: Path, *, executor=None, python
         if timestamp is None:
             return "—"
         return datetime.fromtimestamp(timestamp, timezone.utc).strftime("%d.%m.%Y %H:%M:%S")
+
+    @app.template_filter("time_range")
+    def time_range(started_at, finished_at):
+        return " — ".join(moment(timestamp) for timestamp in (started_at, finished_at) if timestamp is not None)
 
     @app.errorhandler(ProjectError)
     def domain_error(error):

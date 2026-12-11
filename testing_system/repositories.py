@@ -159,7 +159,7 @@ class SqliteRunRepository:
             (deadline, run_id),
         )
         if cursor.rowcount != 1:
-            raise Conflict("Прогон уже завершён.")
+            raise Conflict("Тестирование уже завершено.")
 
     def save_result(self, connection, run_id, case_id, result):
         cursor = connection.execute(
@@ -170,7 +170,7 @@ class SqliteRunRepository:
             (run_id, case_id, result.status, result.duration_ms, result.details, run_id),
         )
         if cursor.rowcount != 1:
-            raise Conflict("Прогон завершён или результат уже записан.")
+            raise Conflict("Тестирование завершено или результат уже записан.")
 
     def finish(self, connection, run_id, now, status, error_message=None):
         connection.execute(
@@ -188,7 +188,7 @@ class SqliteRunRepository:
     def find_summary(self, connection, run_id):
         row = connection.execute(self.summaries + " WHERE id = ?", (run_id,)).fetchone()
         if row is None:
-            raise NotFound("Прогон не найден.")
+            raise NotFound("Тестирование не найдено.")
         return self.summary(row)
 
     def find(self, connection, run_id):
